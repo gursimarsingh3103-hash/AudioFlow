@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' lr-media: blob:; connect-src 'self'" />
+  <title>Lecture Recorder</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-dot"></span>Lecture Recorder</div>
+    <nav>
+      <button class="nav active" data-view="record">Record</button>
+      <button class="nav" data-view="library">Library</button>
+      <button class="nav" data-view="settings">Settings</button>
+    </nav>
+    <div class="sidebar-foot" id="driveBadge">Google Drive: not connected</div>
+  </aside>
+
+  <main>
+    <!-- RECORD -->
+    <section class="view" id="view-record">
+      <div class="record-card">
+        <input id="recTitle" class="title-input" placeholder="Lecture title, e.g. Biology week 3" maxlength="80" />
+        <div class="mic-row">
+          <label for="micSelect">Microphone</label>
+          <select id="micSelect"></select>
+        </div>
+        <canvas id="meter" width="560" height="64" aria-label="Sound level"></canvas>
+        <div class="timer" id="timer">0:00:00</div>
+        <div class="rec-controls">
+          <button id="btnRecord" class="btn-record" aria-label="Start recording"><span></span></button>
+          <button id="btnPause" class="btn ghost" disabled>Pause</button>
+          <button id="btnBookmark" class="btn ghost" disabled title="Shortcut: B">Bookmark</button>
+        </div>
+        <p class="hint" id="recHint">Press the red button to start. While recording, press <kbd>B</kbd> to bookmark an important moment.</p>
+        <ul class="bookmarks-live" id="liveBookmarks"></ul>
+      </div>
+      <div class="import-row">
+        <span>Already have a recording?</span>
+        <button class="btn ghost" id="btnImport">Import an audio or video file</button>
+      </div>
+    </section>
+
+    <!-- LIBRARY -->
+    <section class="view hidden" id="view-library">
+      <div class="lib-layout">
+        <div class="lib-list">
+          <input id="search" class="search" type="search" placeholder="Search titles and transcripts" />
+          <ul id="recList"></ul>
+          <p class="empty hidden" id="libEmpty">No recordings yet. Go to Record to make your first one.</p>
+        </div>
+        <div class="lib-detail" id="detail">
+          <p class="empty">Pick a recording on the left.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view hidden" id="view-settings">
+      <div class="settings">
+        <h2>Where to save recordings</h2>
+        <div class="radio-row" id="saveTo">
+          <label><input type="radio" name="saveTo" value="device" /> This computer</label>
+          <label><input type="radio" name="saveTo" value="drive" /> Google Drive only</label>
+          <label><input type="radio" name="saveTo" value="both" /> Both</label>
+        </div>
+        <div class="field">
+          <span>Folder on this computer</span>
+          <div class="row"><code id="libDir"></code><button class="btn ghost" id="btnChooseDir">Change</button></div>
+          <small>"Google Drive only" still keeps the transcript here, and removes the MP3 after it is uploaded.</small>
+        </div>
+
+        <h2>Google Drive</h2>
+        <div class="row" id="driveRow">
+          <span id="driveText">Not connected</span>
+          <button class="btn" id="btnDrive">Sign in with Google</button>
+        </div>
+        <small>The app can only see the files it creates, inside a "Lecture Recorder" folder in your Drive.</small>
+
+        <h2>Transcription (runs on this computer, works offline)</h2>
+        <label class="field"><span>Accuracy</span><select id="modelSize"></select></label>
+        <label class="field"><span>Language</span><select id="language"></select></label>
+        <label class="check"><input type="checkbox" id="diarize" /> Label speakers (Speaker 1, Speaker 2...)</label>
+        <label class="check"><input type="checkbox" id="autoTranscribe" /> Transcribe automatically after recording</label>
+        <label class="check"><input type="checkbox" id="uploadTranscript" /> Also save the transcript to Google Drive as a Google Doc</label>
+        <small>The first transcription downloads the free speech models once (100 to 700 MB depending on accuracy).</small>
+
+        <h2>Recording</h2>
+        <label class="field"><span>MP3 quality</span>
+          <select id="bitrate">
+            <option value="64k">Small files (64 kbps)</option>
+            <option value="96k">Standard (96 kbps)</option>
+            <option value="128k">High (128 kbps)</option>
+            <option value="192k">Very high (192 kbps)</option>
+          </select>
+        </label>
+
+        <h2>Make notes with my AI</h2>
+        <label class="field"><span>My AI</span><select id="aiPlatform"></select></label>
+        <label class="field hidden" id="aiCustomWrap"><span>Link to open</span><input id="aiCustomUrl" placeholder="https://..." /></label>
+        <label class="field"><span>Instructions sent with the transcript</span><textarea id="aiPrompt" rows="4"></textarea></label>
+        <small>"Send to my AI" copies these instructions and the transcript, then opens your AI. Just paste (Ctrl+V or Cmd+V). No keys needed.</small>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
