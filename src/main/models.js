@@ -5,7 +5,11 @@ const path = require('path');
 const { pipeline } = require('stream/promises');
 const { Readable } = require('stream');
 
+// Every model has two download sources. If the first one ever disappears or is down,
+// the app quietly tries the second. Once downloaded, models stay on the computer for good:
+// they can never be "retired" the way online AI APIs can.
 const BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download';
+const HF = 'https://huggingface.co/csukuangfj';
 
 // Whisper speech-to-text models. Bigger = more accurate but slower.
 const WHISPER_MODELS = {
@@ -16,7 +20,12 @@ const WHISPER_MODELS = {
 };
 
 const SEGMENTATION_ARCHIVE = `${BASE}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2`;
-const EMBEDDING_URL = `${BASE}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx`;
+const SEGMENTATION_MIRROR = `${HF}/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.onnx`;
+const EMBEDDING_URLS = [
+  `${BASE}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx`,
+  `${HF}/speaker-embedding-models/resolve/main/wespeaker_en_voxceleb_resnet34_LM.onnx`,
+];
+const whisperMirror = (size, file) => `${HF}/sherpa-onnx-whisper-${size}/resolve/main/${file}`;
 
 function modelPaths(modelsDir, size) {
   const w = path.join(modelsDir, `whisper-${size}`);
@@ -84,6 +93,21 @@ async function downloadAndExtract(url, pick, onBytes) {
   for (const [tmp, dest] of written) fs.renameSync(tmp, dest);
 }
 
+// Tries each download source in turn until one works.
+async function firstThatWorks(what, attempts) {
+  const errors = [];
+  for (const attempt of attempts) {
+    try {
+      return await attempt();
+    } catch (e) {
+      errors.push(e.message);
+    }
+  }
+  throw new Error(
+    `Could not download the ${what}. Check your internet connection and try again. (${errors.join(' | ')})`
+  );
+}
+
 // Makes sure every model is on disk. `onProgress({ step, percent })` is called while downloading.
 async function ensureModels(modelsDir, size, onProgress = () => {}) {
   if (!WHISPER_MODELS[size]) throw new Error(`Unknown model size: ${size}`);
@@ -92,18 +116,28 @@ async function ensureModels(modelsDir, size, onProgress = () => {}) {
     onProgress({ step, percent: total ? Math.round((done / total) * 100) : null });
 
   if (!fs.existsSync(p.segmentation)) {
-    await downloadAndExtract(SEGMENTATION_ARCHIVE,
-      (name) => (name === 'model.onnx' ? p.segmentation : null),
-      report('Downloading speaker detection model'));
+    const step = report('Downloading speaker detection model');
+    await firstThatWorks('speaker detection model', [
+      () => downloadAndExtract(SEGMENTATION_ARCHIVE, (name) => (name === 'model.onnx' ? p.segmentation : null), step),
+      () => downloadFile(SEGMENTATION_MIRROR, p.segmentation, step),
+    ]);
   }
   if (!fs.existsSync(p.embedding)) {
-    await downloadFile(EMBEDDING_URL, p.embedding, report('Downloading voice fingerprint model'));
+    const step = report('Downloading voice fingerprint model');
+    await firstThatWorks('voice fingerprint model', EMBEDDING_URLS.map((u) => () => downloadFile(u, p.embedding, step)));
   }
-  if (![p.encoder, p.decoder, p.tokens].every((f) => fs.existsSync(f))) {
-    const wanted = new Set([path.basename(p.encoder), path.basename(p.decoder), path.basename(p.tokens)]);
-    await downloadAndExtract(WHISPER_MODELS[size].archive,
-      (name) => (wanted.has(name) ? path.join(p.whisperDir, name) : null),
-      report(`Downloading speech-to-text model (${size})`));
+  const whisperFiles = [p.encoder, p.decoder, p.tokens];
+  if (!whisperFiles.every((f) => fs.existsSync(f))) {
+    const step = report(`Downloading speech-to-text model (${size})`);
+    const wanted = new Set(whisperFiles.map((f) => path.basename(f)));
+    await firstThatWorks('speech-to-text model', [
+      () => downloadAndExtract(WHISPER_MODELS[size].archive, (name) => (wanted.has(name) ? path.join(p.whisperDir, name) : null), step),
+      async () => {
+        for (const f of whisperFiles) {
+          if (!fs.existsSync(f)) await downloadFile(whisperMirror(size, path.basename(f)), f, step);
+        }
+      },
+    ]);
   }
   if (!modelsReady(modelsDir, size)) throw new Error('Model download finished but some files are missing.');
   return p;

@@ -9,7 +9,7 @@ This is an Electron desktop app (macOS + Windows) written in plain JavaScript, n
 - `src/renderer/`: the window (index.html, styles.css, app.js). It only talks to the main process through `window.api` from `preload.js`.
 
 Hard rules:
-1. App users must never need an API key, account, or paid service. Everything AI runs locally or opens the user's own AI website.
+1. App users must never need an API key, account, or paid service. Everything AI runs locally or opens the user's own AI website. Never call an online AI API (Gemini, OpenAI, etc.): models get retired and break the app. `test/no-hosted-ai.test.js` enforces this.
 2. Never commit `.env` or `src/main/oauth-config.json`.
 3. Keep the renderer sandboxed: no `nodeIntegration`, add new abilities through `preload.js` + `ipcMain.handle`.
 4. Explain changes in simple words: the owner is new to programming.
