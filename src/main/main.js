@@ -39,15 +39,18 @@ const DEFAULTS = {
 
 // "Send to my AI": the transcript is copied and the user's own AI website opens, ready to paste.
 // Nothing is sent anywhere by the app itself, and no API key is needed.
+// `prefill` = the site accepts the text in its web address, so it appears already typed in.
 const AI_PLATFORMS = {
-  chatgpt: { label: 'ChatGPT', url: 'https://chatgpt.com/' },
-  claude: { label: 'Claude', url: 'https://claude.ai/new' },
+  chatgpt: { label: 'ChatGPT', url: 'https://chatgpt.com/', prefill: 'https://chatgpt.com/?q=' },
+  claude: { label: 'Claude', url: 'https://claude.ai/new', prefill: 'https://claude.ai/new?q=' },
   gemini: { label: 'Gemini', url: 'https://gemini.google.com/app' },
   copilot: { label: 'Microsoft Copilot', url: 'https://copilot.microsoft.com/' },
-  perplexity: { label: 'Perplexity', url: 'https://www.perplexity.ai/' },
+  perplexity: { label: 'Perplexity', url: 'https://www.perplexity.ai/', prefill: 'https://www.perplexity.ai/search?q=' },
   notebooklm: { label: 'NotebookLM', url: 'https://notebooklm.google.com/' },
   custom: { label: 'Other (my own link)', url: '' },
 };
+// Longer web addresses get cut off by browsers, so only short transcripts are typed in for you.
+const MAX_PREFILL_URL = 7000;
 let settings;
 
 function loadSettings() {
@@ -299,14 +302,28 @@ function registerIpc() {
   ipcMain.handle('lib:exportText', (_e, id) => exporters.toText(library.get(id)));
 
   ipcMain.handle('ai:platforms', () => Object.fromEntries(Object.entries(AI_PLATFORMS).map(([k, v]) => [k, v.label])));
-  ipcMain.handle('ai:send', (_e, id, platformKey) => {
+  ipcMain.handle('ai:send', async (_e, id, platformKey) => {
     const rec = library.get(id);
     if (!rec.transcript) throw new Error('Transcribe this recording first.');
     const key = platformKey || settings.aiPlatform;
-    const url = key === 'custom' ? settings.aiCustomUrl : (AI_PLATFORMS[key] || AI_PLATFORMS.chatgpt).url;
-    clipboard.writeText(`${settings.aiPrompt}\n\n---\n\n${exporters.toText({ ...rec, aiNotes: "" })}`);
-    if (/^https:\/\//.test(url || '')) shell.openExternal(url);
-    return { opened: Boolean(url), label: (AI_PLATFORMS[key] || {}).label || 'your AI' };
+    const platform = AI_PLATFORMS[key] || AI_PLATFORMS.chatgpt;
+    const text = `${settings.aiPrompt}\n\n---\n\n${exporters.toText({ ...rec, aiNotes: '' })}`;
+    // Always copy, so pasting works on every AI website.
+    // In this Electron version the clipboard functions are asynchronous, so wait for them.
+    await clipboard.writeText(text);
+    const copied = (await clipboard.readText()) === text;
+    let url = key === 'custom' ? settings.aiCustomUrl : platform.url;
+    let prefilled = false;
+    if (platform.prefill) {
+      const withText = platform.prefill + encodeURIComponent(text);
+      if (withText.length <= MAX_PREFILL_URL) {
+        url = withText;
+        prefilled = true;
+      }
+    }
+    const opened = /^https:\/\//.test(url || '');
+    if (opened) shell.openExternal(url);
+    return { opened, copied, prefilled, label: key === 'custom' ? 'your AI' : platform.label };
   });
 
   ipcMain.handle('drive:status', () => drive.status());

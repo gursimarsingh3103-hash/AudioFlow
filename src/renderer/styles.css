@@ -128,3 +128,7 @@ textarea { resize: vertical; line-height: 1.5; }
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #1d1d1f; color: #fff; padding: 10px 16px; border-radius: 10px; max-width: 560px; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
 .radio-row label { display: flex; gap: 6px; align-items: center; }
 .radio-row input { width: auto; }
+
+.ai-notice { position: fixed; right: 24px; bottom: 24px; width: 380px; background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.18); padding: 16px 18px; z-index: 20; }
+.ai-notice-title { font-weight: 650; font-size: 15px; margin-bottom: 6px; }
+.ai-notice ol { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; }

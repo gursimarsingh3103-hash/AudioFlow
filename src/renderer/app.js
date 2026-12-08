@@ -332,6 +332,24 @@ function renderDetail() {
   wireDetail(r);
 }
 
+// A clear, stay-on-screen explanation of what to do in the AI website.
+function showAiNotice(res) {
+  const keys = api.platform === 'darwin' ? 'Cmd + V' : 'Ctrl + V';
+  document.querySelector('.ai-notice')?.remove();
+  const box = document.createElement('div');
+  box.className = 'ai-notice';
+  const steps = res.prefilled
+    ? `<li>${esc(res.label)} opened with your transcript already typed in.</li><li>Just press <b>Enter</b> (or the send arrow).</li>`
+    : `<li>${res.opened ? `${esc(res.label)} is opening in your browser.` : 'Open your AI website.'}</li>
+       <li>Click in its message box and press <kbd>${keys}</kbd> to paste the transcript.</li>
+       <li>Press <b>Enter</b> to send.</li>`;
+  box.innerHTML = `<div class="ai-notice-title">${res.copied ? '✅ Transcript copied' : '⚠️ Could not copy automatically'}</div>
+    <ol>${steps}<li>When your AI answers, copy its notes and paste them into this lecture's <b>Notes</b> tab to keep them.</li></ol>
+    <button class="btn small">Got it</button>`;
+  box.querySelector('button').addEventListener('click', () => box.remove());
+  document.body.appendChild(box);
+}
+
 function closeMenus() {
   document.querySelectorAll('.menu').forEach((m) => m.remove());
 }
@@ -411,7 +429,7 @@ function wireDetail(r) {
       .filter(([k]) => k !== 'custom' || settings.aiCustomUrl)
       .map(([k, label]) => [k === settings.aiPlatform ? `${label} (default)` : label, async () => {
         const res = await api.sendToAi(r.id, k);
-        toast(`Transcript copied. ${res.opened ? `${res.label} is opening:` : 'Open your AI and'} paste with ${api.platform === 'darwin' ? 'Cmd+V' : 'Ctrl+V'}. Then paste its notes into the Notes tab.`, 9000);
+        showAiNotice(res);
       }]);
     items.push(['Copy transcript only', async () => {
       await navigator.clipboard.writeText(turnsOf(r).map((t) => `${t.speaker ? speakerLabel(r, t.speaker) + ': ' : ''}${t.text}`).join('\n\n'));
