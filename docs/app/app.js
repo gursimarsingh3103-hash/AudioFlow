@@ -3,10 +3,11 @@
 // Google Drive -> drive.js. Everything runs on the phone; no account or key is needed.
 import * as db from './db.js';
 import * as drive from './drive.js';
-import { toText, toMarkdown, toSrt, clock, paragraphs } from './exporters.js';
+import { toText, toMarkdown, toSrt, toHtml, toDocxBlocks, clock, paragraphs, segments, hasSummary } from './exporters.js';
+import { makeDocx } from './docx.js';
 import { toInt16 } from './audio-utils.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const $ = (id) => document.getElementById(id);
 
 // ---------- Settings ----------
@@ -14,6 +15,9 @@ const DEFAULTS = {
   model: 'base',
   language: '',
   autoTranscribe: true,
+  autoSummarize: false,
+  liveCaptions: false,
+  course: '', // the course shown on the home screen; new recordings go into it
   aiPlatform: 'chatgpt',
   aiCustomUrl: '',
   aiPrompt:
@@ -103,7 +107,7 @@ async function startRecording() {
   }
   const id = newId();
   const now = new Date();
-  await db.put('lectures', { id, title: defaultTitle(now), createdAt: now.getTime(), duration: 0, status: 'recording', bookmarks: [], transcript: null });
+  await db.put('lectures', { id, title: defaultTitle(now), createdAt: now.getTime(), duration: 0, status: 'recording', bookmarks: [], transcript: null, course: settings.course || '' });
 
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   await ctx.audioWorklet.addModule('recorder-worklet.js');
@@ -120,7 +124,10 @@ async function startRecording() {
   const worker = new Worker('encoder-worker.js', { type: 'module' });
   const channel = new MessageChannel();
   node.port.postMessage({ port: channel.port1 }, [channel.port1]);
-  worker.postMessage({ type: 'start', id, sampleRate: ctx.sampleRate, port: channel.port2 }, [channel.port2]);
+  const captions = settings.liveCaptions ? startCaptions() : null;
+  const transfer = [channel.port2];
+  if (captions) transfer.push(captions.port);
+  worker.postMessage({ type: 'start', id, sampleRate: ctx.sampleRate, port: channel.port2, captionsPort: captions && captions.port }, transfer);
   worker.onmessage = (e) => {
     if (e.data.type === 'stopped') finishRecording(e.data);
     if (e.data.type === 'error') toast('Could not save: ' + e.data.message + ' (is the phone full?)', 8000);
@@ -130,7 +137,7 @@ async function startRecording() {
     if (rec && !rec.paused && ctx.state !== 'running' && document.visibilityState === 'visible') ctx.resume().catch(() => {});
   };
 
-  rec = { id, stream, ctx, node, worker, analyser, paused: false, elapsed: 0, since: performance.now(), hiddenAt: 0 };
+  rec = { id, stream, ctx, node, worker, analyser, captions, paused: false, elapsed: 0, since: performance.now(), hiddenAt: 0 };
   keepAwake(true);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   document.body.classList.add('recording');
@@ -140,6 +147,7 @@ async function startRecording() {
   $('mark').classList.remove('hidden');
   $('pause').textContent = 'Pause';
   $('rec-state').textContent = 'Recording…';
+  $('captions-on').parentElement.classList.add('hidden');
   tick();
   renderList();
 }
@@ -213,6 +221,10 @@ function stopRecording() {
 
 async function finishRecording({ id }) {
   const r = rec;
+  if (r.captions) {
+    const lines = await stopCaptions(r.captions);
+    if (lines.length) await db.updateLecture(id, { captions: lines });
+  }
   rec = null;
   r.stream.getTracks().forEach((t) => t.stop());
   r.ctx.close().catch(() => {});
@@ -225,11 +237,54 @@ async function finishRecording({ id }) {
   $('mark').classList.add('hidden');
   $('rec-state').textContent = 'Saved';
   $('rec-time').textContent = '00:00';
+  $('captions').classList.add('hidden');
+  $('captions-on').parentElement.classList.remove('hidden');
   drawLevel();
   banner('');
   await renderList();
   await openDetail(id);
   if (settings.autoTranscribe) transcribe(id);
+}
+
+// ---------- Live captions ----------
+function startCaptions() {
+  const worker = new Worker('captions-worker.js', { type: 'module' });
+  const channel = new MessageChannel();
+  const c = { worker, port: channel.port1, lines: [], stopped: null };
+  worker.postMessage({ type: 'start', language: settings.language, port: channel.port2 }, [channel.port2]);
+  $('captions').classList.remove('hidden');
+  $('captions-text').innerHTML = '';
+  $('captions-status').textContent = 'Starting live captions…';
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === 'download') $('captions-status').textContent = `Downloading the captions model (first time only): ${mb(m.loaded)} of ${mb(m.total)}`;
+    if (m.type === 'ready') $('captions-status').textContent = 'Live captions';
+    if (m.type === 'behind') $('captions-status').textContent = 'Live captions (this phone is a bit slow, some sentences are skipped. The full transcript will have everything.)';
+    if (m.type === 'final') {
+      c.lines.push({ start: +m.start.toFixed(2), text: m.text });
+      const p = document.createElement('p');
+      p.textContent = m.text;
+      $('captions-text').append(p);
+      $('captions').scrollTop = $('captions').scrollHeight;
+    }
+    if (m.type === 'error' && m.fatal) {
+      $('captions-status').textContent = navigator.onLine ? 'Live captions could not start on this phone. Recording continues.' : 'Live captions need internet the first time. Recording continues.';
+    }
+    if (m.type === 'stopped' && c.stopped) c.stopped();
+  };
+  return c;
+}
+
+function stopCaptions(c) {
+  return new Promise((resolve) => {
+    const done = () => {
+      c.worker.terminate();
+      resolve(c.lines);
+    };
+    c.stopped = done;
+    c.worker.postMessage({ type: 'stop' });
+    setTimeout(done, 5000); // don't wait long for the last sentence
+  });
 }
 
 // Phones pause web apps in the background. Warn if that happened during a recording.
@@ -250,7 +305,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('beforeunload', (e) => {
-  if (rec || transcribing) {
+  if (rec || transcribing || summarizing) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -290,7 +345,7 @@ async function importFile(file) {
   toast('Importing ' + file.name + '…', 10000);
   try {
     await db.put('files', { id, blob: file, name: file.name });
-    await db.put('lectures', { id, title, createdAt: Date.now(), duration: 0, status: 'recorded', bookmarks: [], transcript: null, imported: true, mp3Size: file.size });
+    await db.put('lectures', { id, title, createdAt: Date.now(), duration: 0, status: 'recorded', bookmarks: [], transcript: null, imported: true, mp3Size: file.size, course: settings.course || '' });
     const duration = await makePcm(id, file);
     await db.updateLecture(id, { duration });
     toast('Imported');
@@ -371,7 +426,8 @@ async function onWorkerMessage(e) {
     await db.deletePieces('pcm', m.id); // only needed for transcribing; saves space
     localStorage.setItem('af-model-ready-' + settings.model, '1');
     toast(m.segments.length ? 'Transcript ready' : 'No speech was found in this recording.');
-    endTranscription();
+    await endTranscription();
+    if (m.segments.length && settings.autoSummarize) summarizeLecture(m.id, true);
   } else if (m.type === 'error') {
     const id = m.id || transcribing;
     if (id) await db.updateLecture(id, { status: 'recorded' });
@@ -394,6 +450,11 @@ async function endTranscription() {
   }
   const next = queue.shift();
   if (next) transcribe(next);
+  else if (tWorker) {
+    // Free the phone's memory for other things (the model stays saved and reloads quickly).
+    tWorker.terminate();
+    tWorker = null;
+  }
 }
 
 function showProgress(id, frac, text) {
@@ -404,8 +465,77 @@ function showProgress(id, frac, text) {
   $('transcribe').disabled = true;
 }
 function hideProgress() {
+  if (transcribing || summarizing) {
+    if (current && (current.id === transcribing || current.id === summarizing)) return;
+  }
   $('progress').classList.add('hidden');
   $('transcribe').disabled = false;
+}
+
+// ---------- Summaries (free, on the phone) ----------
+let sWorker = null;
+let summarizing = null; // id
+
+async function summarizeLecture(id, automatic = false) {
+  if (summarizing) return toast('A summary is already being made. Please wait for it to finish.');
+  const lec = await db.get('lectures', id);
+  if (!lec || !segments(lec).length) return toast('Transcribe this lecture first.');
+  const ready = localStorage.getItem('af-summary-ready');
+  if (!ready) {
+    if (!navigator.onLine) return toast('The summary model has to be downloaded once with internet (about 500 MB). Connect to Wi-Fi and try again.', 7000);
+    if (!automatic && !confirm('Summaries use a free AI model that runs on this phone. It downloads once (about 500 MB, best on Wi-Fi) and then works offline. Download it now?')) return;
+  }
+  if (transcribing && tWorker) {
+    // Phones have little memory: don't run both models at once.
+    return toast('Please wait until the transcription has finished.');
+  }
+  summarizing = id;
+  keepAwake(true);
+  if (current && current.id === id) $('summarize').disabled = true;
+  showProgress(id, 0, 'Starting the summary…');
+  if (!sWorker) {
+    sWorker = new Worker('summarize-worker.js', { type: 'module' });
+    sWorker.onerror = () => onSummaryMessage({ data: { type: 'error', message: 'load' } });
+  }
+  sWorker.onmessage = onSummaryMessage;
+  sWorker.postMessage({ type: 'summarize', id, title: lec.title, text: paragraphs(lec).map((p) => p.text).join('\n') });
+}
+
+async function onSummaryMessage(e) {
+  const m = e.data;
+  const id = summarizing;
+  if (m.type === 'download') {
+    showProgress(id, m.loaded / m.total, `Downloading the summary model (first time only): ${mb(m.loaded)} of ${mb(m.total)}`);
+  } else if (m.type === 'progress') {
+    localStorage.setItem('af-summary-ready', '1');
+    showProgress(id, (m.percent ?? 90) / 100, `${m.step}… (summaries take a few minutes on a phone)`);
+  } else if (m.type === 'done') {
+    localStorage.setItem('af-summary-ready', '1');
+    await db.updateLecture(m.id, { summary: m.summary });
+    toast('Summary ready');
+    endSummary();
+  } else if (m.type === 'error') {
+    const offline = !navigator.onLine || /fetch|network|load/i.test(m.message);
+    toast(offline ? "Couldn't download the summary model. It needs internet the first time (about 500 MB). Try again on Wi-Fi."
+      : /memory|allocat|OOM/i.test(m.message) ? 'This phone ran out of memory making the summary. Close other apps and try again.'
+      : 'The summary failed: ' + m.message, 8000);
+    if (sWorker) sWorker.terminate();
+    sWorker = null;
+    endSummary();
+  }
+}
+
+function endSummary() {
+  const id = summarizing;
+  summarizing = null;
+  keepAwake(false);
+  if (sWorker) {
+    // Give the memory back to the phone; the model stays saved and reloads next time.
+    sWorker.terminate();
+    sWorker = null;
+  }
+  hideProgress();
+  if (id) refreshDetail(id);
 }
 
 // ---------- Home list ----------
@@ -418,18 +548,103 @@ function statusLabel(l) {
   }[l.status] || 'Not transcribed yet';
 }
 
+// Courses (folders): a name on each lecture. The list also remembers empty courses.
+function savedCourses() {
+  try {
+    return JSON.parse(localStorage.getItem('af-courses')) || [];
+  } catch {
+    return [];
+  }
+}
+async function courseList() {
+  const names = new Set(savedCourses());
+  for (const l of await db.allLectures()) if (l.course) names.add(l.course);
+  return [...names].sort((x, y) => x.localeCompare(y));
+}
+function rememberCourses(list) {
+  localStorage.setItem('af-courses', JSON.stringify([...new Set(list)].filter(Boolean)));
+}
+
+async function renderCourses() {
+  const courses = await courseList();
+  if (settings.course && !courses.includes(settings.course)) settings.course = '';
+  const sel = $('course-filter');
+  sel.innerHTML = '';
+  sel.append(new Option('All lectures', ''));
+  for (const c of courses) sel.append(new Option(c, c));
+  sel.append(new Option('+ New course…', '__new'));
+  sel.value = settings.course;
+  $('course-edit').classList.toggle('hidden', !settings.course);
+  $('course-editor').classList.add('hidden');
+  $('rec-course').textContent = settings.course ? `Recording into: ${settings.course}` : '';
+}
+
+function snippetOf(l, q) {
+  const hay = [l.summary && l.summary.text, ...segments(l).map((x) => x.text)].filter(Boolean).join(' ');
+  const i = hay.toLowerCase().indexOf(q);
+  if (i < 0) return '';
+  const from = Math.max(0, i - 40);
+  const bit = (from ? '…' : '') + hay.slice(from, i + q.length + 60) + '…';
+  return escapeHtml(bit).replace(new RegExp(escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (x) => `<mark>${x}</mark>`);
+}
+
 async function renderList() {
-  const lectures = await db.allLectures();
+  await renderCourses();
+  const q = $('home-search').value.trim().toLowerCase();
+  const lectures = (await db.allLectures()).filter((l) => !settings.course || l.course === settings.course);
   $('list').innerHTML = '';
-  $('empty').classList.toggle('hidden', lectures.length > 0);
+  let shown = 0;
   for (const l of lectures) {
+    let snip = '';
+    if (q) {
+      snip = snippetOf(l, q);
+      if (!snip && !l.title.toLowerCase().includes(q)) continue;
+    }
+    shown++;
     const li = document.createElement('li');
     const when = new Date(l.createdAt).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
-    li.innerHTML = `<b></b><span class="muted">${when} · ${clock(l.duration)} · ${statusLabel(l)}</span>${l.drive && l.drive.audio ? '<span class="badge">Drive</span>' : ''}`;
+    const course = !settings.course && l.course ? ` · ${escapeHtml(l.course)}` : '';
+    li.innerHTML = `<b></b><span class="muted">${when} · ${clock(l.duration)} · ${statusLabel(l)}${course}</span>${l.drive && l.drive.audio ? '<span class="badge">Drive</span>' : ''}${snip ? `<span class="snippet">${snip}</span>` : ''}`;
     li.querySelector('b').textContent = l.title;
     li.onclick = () => (l.status === 'recording' && rec && rec.id === l.id ? null : openDetail(l.id));
     $('list').append(li);
   }
+  $('empty').textContent = q ? 'Nothing found.' : settings.course ? 'No lectures in this course yet. Recordings you make now go into it.' : 'No lectures yet. Press the red button to record your first one.';
+  $('empty').classList.toggle('hidden', shown > 0);
+}
+
+async function chooseCourse(value) {
+  if (value === '__new') {
+    const name = (prompt('Name of the course (for example: Biology 101)') || '').trim().slice(0, 60);
+    if (name) {
+      rememberCourses([...savedCourses(), name]);
+      settings.course = name;
+    }
+  } else settings.course = value;
+  saveSettings();
+  renderList();
+}
+
+async function renameCourse() {
+  const from = settings.course;
+  const to = $('course-name').value.trim().slice(0, 60);
+  if (!from || !to || to === from) return $('course-editor').classList.add('hidden');
+  for (const l of await db.allLectures()) if (l.course === from) await db.updateLecture(l.id, { course: to });
+  rememberCourses(savedCourses().map((c) => (c === from ? to : c)).concat(to));
+  settings.course = to;
+  saveSettings();
+  toast('Course renamed');
+  renderList();
+}
+
+async function removeCourse() {
+  const name = settings.course;
+  if (!name || !confirm(`Remove the course "${name}"? Its lectures are kept and move to "All lectures".`)) return;
+  for (const l of await db.allLectures()) if (l.course === name) await db.updateLecture(l.id, { course: '' });
+  rememberCourses(savedCourses().filter((c) => c !== name));
+  settings.course = '';
+  saveSettings();
+  renderList();
 }
 
 // ---------- One lecture ----------
@@ -460,12 +675,13 @@ async function refreshDetail(id) {
   const size = current.mp3Size ? ' · ' + mb(current.mp3Size) : '';
   $('meta').textContent = `${new Date(current.createdAt).toLocaleString()} · ${clock(current.duration)}${size}`;
   const has = Boolean(current.transcript && current.transcript.segments && current.transcript.segments.length);
+  const any = segments(current).length > 0;
   $('transcribe').textContent = has ? 'Transcribe again' : current.status === 'queued' ? 'Waiting…' : 'Transcribe';
   $('transcribe').disabled = transcribing === id || current.status === 'queued';
   if (transcribing !== id) hideProgress();
   if (transcribing === id) $('transcribe').disabled = true;
-  $('ai').disabled = !has;
-  $('search').classList.toggle('hidden', !has);
+  $('ai').disabled = !any;
+  $('search').classList.toggle('hidden', !any);
   $('drive').classList.toggle('hidden', !drive.isConfigured());
   const d = current.drive || {};
   $('drive-status').innerHTML = '';
@@ -475,8 +691,32 @@ async function refreshDetail(id) {
     if (d.audio && d.doc) $('drive-status').append(' · ');
     if (d.doc) $('drive-status').append(link(d.doc.webViewLink, 'transcript'));
   }
+  const pick = $('lecture-course');
+  pick.innerHTML = '';
+  pick.append(new Option('No course', ''));
+  for (const c of await courseList()) pick.append(new Option(c, c));
+  pick.append(new Option('+ New course…', '__new'));
+  pick.value = current.course || '';
+  $('summarize').textContent = hasSummary(current) ? '📝 Summary again' : '📝 Summary';
+  $('summarize').disabled = !segments(current).length || summarizing === id;
+  renderSummary();
   renderBookmarks();
   renderTranscript(current);
+}
+
+function renderSummary() {
+  const show = hasSummary(current);
+  $('summary').classList.toggle('hidden', !show);
+  if (!show) return;
+  $('summary-text').textContent = current.summary.text || '';
+  const pts = current.summary.points || [];
+  $('points-head').classList.toggle('hidden', !pts.length);
+  $('summary-points').innerHTML = '';
+  for (const p of pts) {
+    const li = document.createElement('li');
+    li.textContent = p;
+    $('summary-points').append(li);
+  }
 }
 
 function link(href, text) {
@@ -502,8 +742,14 @@ function renderBookmarks() {
 function renderTranscript(lec) {
   const box = $('transcript');
   const q = $('search').value.trim().toLowerCase();
-  const segs = (lec.transcript && lec.transcript.segments) || [];
+  const segs = segments(lec);
   box.innerHTML = '';
+  if (!(lec.transcript && lec.transcript.segments && lec.transcript.segments.length) && segs.length) {
+    const note = document.createElement('p');
+    note.className = 'muted tiny';
+    note.textContent = 'These are the quick live captions. Tap "Transcribe" for the full transcript.';
+    box.append(note);
+  }
   if (!segs.length) {
     box.innerHTML = lec.status === 'transcribing' ? '' : '<p class="muted">No transcript yet. Tap "Transcribe": it runs on this phone and works without internet after the first time.</p>';
     return;
@@ -562,11 +808,16 @@ async function saveOrShare(kind) {
     const stored = await db.get('files', current.id);
     const ext = stored ? (stored.name.match(/\.[^.]+$/) || ['.m4a'])[0] : '.mp3';
     file = new File([blob], safeName(current.title) + ext, { type: blob.type || 'audio/mpeg' });
+  } else if (kind === 'pdf') {
+    return printPdf();
+  } else if (kind === 'docx') {
+    if (!segments(current).length) return toast('Transcribe this lecture first.');
+    file = new File([makeDocx(toDocxBlocks(current), current.title)], safeName(current.title) + '.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
   } else if (kind === 'copy') {
     await navigator.clipboard.writeText(toText(current));
     return toast('Transcript copied');
   } else {
-    if (!current.transcript) return toast('Transcribe this lecture first.');
+    if (!segments(current).length) return toast('Transcribe this lecture first.');
     file = fileFor(kind);
   }
   // On phones, the share sheet lets people "Save to Files", AirDrop, WhatsApp...
@@ -585,6 +836,20 @@ async function saveOrShare(kind) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
+// PDF: phones make PDFs from their print screen, which handles every language.
+function printPdf() {
+  if (!segments(current).length) return toast('Transcribe this lecture first.');
+  $('print-area').innerHTML = toHtml(current);
+  $('save-dialog').close();
+  const old = document.title;
+  document.title = safeName(current.title);
+  toast(isIOS ? 'In the print screen, tap Share (or pinch out on the preview), then "Save to Files".' : 'In the print screen, choose "Save as PDF" as the printer.', 8000);
+  setTimeout(() => {
+    window.print();
+    document.title = old;
+  }, 300);
 }
 
 function fillAiDialog() {
@@ -668,6 +933,7 @@ async function openSettings() {
   if (!lang.options.length) for (const [v, l] of LANGUAGES) lang.append(new Option(l, v));
   lang.value = settings.language;
   $('set-auto').checked = settings.autoTranscribe;
+  $('set-autosum').checked = settings.autoSummarize;
   $('model-status').textContent = localStorage.getItem('af-model-ready-' + settings.model) ? 'Downloaded. Transcription works without internet.' : 'Downloaded automatically the first time you transcribe.';
   renderDriveSettings();
   $('version').textContent = 'Version ' + VERSION;
@@ -710,6 +976,30 @@ function showInstallTip() {
 // ---------- Wiring ----------
 $('rec').onclick = () => (rec ? stopRecording() : startRecording());
 $('pause').onclick = togglePause;
+$('captions-on').checked = settings.liveCaptions;
+$('captions-on').onchange = () => {
+  settings.liveCaptions = $('captions-on').checked;
+  saveSettings();
+};
+$('course-filter').onchange = () => chooseCourse($('course-filter').value);
+$('course-edit').onclick = () => {
+  $('course-name').value = settings.course;
+  $('course-editor').classList.toggle('hidden');
+};
+$('course-rename').onclick = renameCourse;
+$('course-remove').onclick = removeCourse;
+$('home-search').oninput = () => renderList();
+$('lecture-course').onchange = async () => {
+  let v = $('lecture-course').value;
+  if (v === '__new') {
+    v = (prompt('Name of the course (for example: Biology 101)') || '').trim().slice(0, 60);
+    if (v) rememberCourses([...savedCourses(), v]);
+  }
+  current = await db.updateLecture(current.id, { course: v || '' });
+  refreshDetail(current.id);
+};
+$('summarize').onclick = () => summarizeLecture(current.id);
+$('update-go').onclick = applyUpdate;
 $('mark').onclick = addBookmark;
 $('import').onchange = (e) => {
   importFile(e.target.files[0]);
@@ -726,6 +1016,7 @@ $('title').onchange = async () => {
 $('search').oninput = () => renderTranscript(current);
 $('transcribe').onclick = () => transcribe(current.id);
 $('cancel').onclick = () => {
+  if (summarizing) return endSummary();
   if (tWorker) {
     // Stopping mid-way: the quickest way is to restart the helper.
     tWorker.terminate();
@@ -758,6 +1049,11 @@ $('set-lang').onchange = () => {
   settings.language = $('set-lang').value;
   saveSettings();
 };
+$('set-autosum').onchange = () => {
+  settings.autoSummarize = $('set-autosum').checked;
+  saveSettings();
+  if (settings.autoSummarize && !localStorage.getItem('af-summary-ready')) toast('The summary model (about 500 MB) downloads the first time a summary is made. Best on Wi-Fi.', 6000);
+};
 $('set-auto').onchange = () => {
   settings.autoTranscribe = $('set-auto').checked;
   saveSettings();
@@ -776,22 +1072,54 @@ $('drive-connect').onclick = () => {
   }
 };
 
+// ---------- Updates ----------
+// The phone keeps a copy of the app (sw.js). When a new version is on the website, it downloads
+// in the background and we offer to reload. Never in the middle of a recording or transcription.
+let waitingWorker = null;
+function offerUpdate(worker) {
+  waitingWorker = worker;
+  const show = () => {
+    if (rec || transcribing || summarizing) return setTimeout(show, 5000);
+    $('update').classList.remove('hidden');
+  };
+  show();
+}
+function applyUpdate() {
+  if (!waitingWorker) return location.reload();
+  $('update-go').disabled = true;
+  waitingWorker.postMessage('skip-waiting');
+}
+async function watchForUpdates() {
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (waitingWorker && !reloading) {
+      reloading = true;
+      location.reload();
+    }
+  });
+  try {
+    const reg = await navigator.serviceWorker.register('sw.js');
+    if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w && w.addEventListener('statechange', () => {
+        if (w.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(w);
+      });
+    });
+    // Look for a new version each time the app is opened again.
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && reg.update().catch(() => {}));
+    setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
+  } catch {
+    /* offline use not available in this browser */
+  }
+}
+
 // ---------- Start ----------
 async function start() {
   if (!('indexedDB' in window) || !window.AudioWorkletNode || !navigator.mediaDevices) {
     banner('This browser is too old for AudioFlow. On iPhone use Safari (iOS 16 or newer); on Android use Chrome.');
   }
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-    // A new version was installed: reload, unless we're busy.
-    let reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!reloaded && !rec && !transcribing && navigator.serviceWorker.controller) {
-        reloaded = true;
-        location.reload();
-      }
-    });
-  }
+  if ('serviceWorker' in navigator) watchForUpdates();
   // A recording that was cut off (app closed, battery died): keep what was saved.
   for (const l of await db.allLectures()) {
     if (l.status === 'recording') await db.updateLecture(l.id, { status: 'recorded', recovered: true });

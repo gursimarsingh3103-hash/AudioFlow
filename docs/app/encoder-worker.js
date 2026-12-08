@@ -55,7 +55,9 @@ function onAudio(samples) {
     if (out.length) j.mp3Parts.push(new Uint8Array(out));
   }
   j.mp3Pending = j.mp3Pending.slice(whole);
-  j.pcmParts.push(toInt16(j.toPcm.process(samples)));
+  const speech = j.toPcm.process(samples);
+  j.pcmParts.push(toInt16(speech));
+  if (j.captions) j.captions.postMessage({ samples: speech }, [speech.buffer]); // live captions
   j.sinceSave += samples.length / j.inRate;
   if (j.sinceSave >= SAVE_EVERY_S) {
     j.sinceSave = 0;
@@ -95,6 +97,7 @@ self.onmessage = (e) => {
       pcmWritten: 0,
       sinceSave: 0,
       chain: Promise.resolve(),
+      captions: m.captionsPort || null,
     };
     m.port.onmessage = (ev) => {
       if (ev.data.type === 'audio') onAudio(ev.data.samples);

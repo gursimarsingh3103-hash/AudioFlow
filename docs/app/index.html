@@ -23,6 +23,7 @@
   </header>
 
   <div id="banner" class="banner hidden"></div>
+  <div id="update" class="banner update hidden">A new version of AudioFlow is ready. <button id="update-go" class="btn small">Reload</button></div>
 
   <!-- Home: record + list of lectures -->
   <main id="home" class="view">
@@ -35,10 +36,16 @@
       <div class="rec-buttons">
         <button id="rec" class="rec-btn" aria-label="Start recording"><span></span></button>
       </div>
+      <div id="rec-course" class="muted small-text"></div>
       <div class="row center">
         <button id="pause" class="btn ghost hidden">Pause</button>
         <button id="mark" class="btn ghost hidden">🔖 Bookmark</button>
       </div>
+      <div id="captions" class="captions hidden" aria-live="polite">
+        <div id="captions-status" class="muted tiny"></div>
+        <div id="captions-text"></div>
+      </div>
+      <label class="check inline"><input type="checkbox" id="captions-on" /> Live captions</label>
       <p class="hint" id="rec-hint">Keep AudioFlow open with the screen on while recording. The screen will stay awake by itself.</p>
     </section>
 
@@ -46,6 +53,16 @@
       <h2>Your lectures</h2>
       <label class="btn ghost small">Import audio<input id="import" type="file" accept="audio/*,video/mp4" hidden /></label>
     </div>
+    <div class="row course-row">
+      <select id="course-filter" aria-label="Course"></select>
+      <button id="course-edit" class="btn ghost small hidden">Edit</button>
+    </div>
+    <div id="course-editor" class="course-editor hidden">
+      <input id="course-name" maxlength="60" aria-label="Course name" />
+      <button id="course-rename" class="btn small">Rename</button>
+      <button id="course-remove" class="btn ghost small">Remove</button>
+    </div>
+    <input id="home-search" class="search" type="search" placeholder="Search titles, summaries and transcripts" />
     <ul id="list" class="list"></ul>
     <p id="empty" class="muted center hidden">No lectures yet. Press the red button to record your first one.</p>
     <p class="muted center tiny">Everything stays on this phone unless you choose to save or send it.</p>
@@ -55,10 +72,12 @@
   <main id="detail" class="view hidden">
     <input id="title" class="title-input" aria-label="Lecture name" />
     <div id="meta" class="muted"></div>
+    <label class="course-pick">Course <select id="lecture-course"></select></label>
     <audio id="player" controls preload="metadata"></audio>
 
     <div class="actions">
       <button id="transcribe" class="btn">Transcribe</button>
+      <button id="summarize" class="btn">📝 Summary</button>
       <button id="ai" class="btn">✨ Send to my AI</button>
       <button id="save" class="btn ghost">Save or share…</button>
       <button id="drive" class="btn ghost hidden">Save to Google Drive</button>
@@ -66,6 +85,13 @@
     <div id="progress" class="progress hidden"><div class="bar"><span></span></div><div class="muted" id="progress-text"></div><button id="cancel" class="btn ghost small">Stop</button></div>
     <div id="drive-status" class="muted small-text"></div>
 
+    <section id="summary" class="summary hidden">
+      <h3>Summary</h3>
+      <p id="summary-text"></p>
+      <h4 id="points-head">Key points</h4>
+      <ul id="summary-points"></ul>
+      <p class="muted tiny">Made on this phone by a small free AI model. Check important facts against the transcript.</p>
+    </section>
     <div id="bookmarks" class="bookmarks"></div>
     <input id="search" class="search hidden" placeholder="Search the transcript" type="search" />
     <div id="transcript" class="transcript"></div>
@@ -78,6 +104,8 @@
     <p class="muted">On iPhone, choose "Save to Files". On Android, choose where to save it.</p>
     <div class="stack">
       <button class="btn" data-save="audio">Recording (MP3)</button>
+      <button class="btn ghost" data-save="pdf">PDF (summary and transcript)</button>
+      <button class="btn ghost" data-save="docx">Word (summary and transcript)</button>
       <button class="btn ghost" data-save="txt">Transcript (text)</button>
       <button class="btn ghost" data-save="md">Transcript (Markdown)</button>
       <button class="btn ghost" data-save="srt">Subtitles (SRT)</button>
@@ -110,6 +138,8 @@
       <select id="set-lang"></select>
     </label>
     <label class="check"><input type="checkbox" id="set-auto" /> Transcribe automatically after recording</label>
+    <label class="check"><input type="checkbox" id="set-autosum" /> Make a summary and key points automatically after transcribing</label>
+    <p class="muted small-text">Summaries use a free AI model that runs on this phone. It downloads once (about 500 MB, use Wi-Fi), then works offline. Live captions use a small speech model (about 40 MB).</p>
     <button id="download-model" class="btn ghost wide">Download transcription for offline use</button>
     <div id="model-status" class="muted small-text"></div>
     <div id="drive-settings" class="hidden">
@@ -124,6 +154,7 @@
   </dialog>
 
   <div id="toast" class="toast hidden" role="status"></div>
+  <div id="print-area" class="print-area"></div>
   <script type="module" src="app.js"></script>
 </body>
 </html>

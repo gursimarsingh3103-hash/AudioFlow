@@ -54,3 +54,30 @@ test('exports have timestamps and paragraphs', async () => {
   assert.match(toSrt(rec), /00:00:03,500 --> 00:00:06,000/);
   assert.strictEqual(clock(3725), '1:02:05');
 });
+
+test('phone app build number is up to date (run: cd phone && npm run stamp)', async () => {
+  const { buildHash } = await import(pathToFileURL(path.join(__dirname, '..', 'phone', 'stamp.mjs')));
+  const sw = fs.readFileSync(path.join(APP, 'sw.js'), 'utf8');
+  const build = sw.match(/const BUILD = '([^']*)';/)[1];
+  assert.strictEqual(build, buildHash(APP), 'docs/app changed: run "cd phone && npm run stamp" so phones get the update');
+});
+
+test('phone summaries read the model answer like the desktop app', async () => {
+  const { parseSummary, chunkText } = await import(pathToFileURL(path.join(APP, 'summarizer.js')));
+  const r = parseSummary('SUMMARY:\nCells make energy.\nKEY POINTS:\n- Mitochondria\n- ATP');
+  assert.strictEqual(r.text, 'Cells make energy.');
+  assert.deepStrictEqual(r.points, ['Mitochondria', 'ATP']);
+  assert.ok(chunkText('One. Two. Three. Four.', 3, (t) => t.split(' ').length).length >= 2);
+});
+
+test('Word export is a valid zip with the document inside', async () => {
+  const { makeDocx } = await import(pathToFileURL(path.join(APP, 'docx.js')));
+  const blob = makeDocx([{ type: 'title', text: 'Bio & <Chem>' }, { type: 'p', text: 'ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ' }], 'Bio');
+  const buf = Buffer.from(await blob.arrayBuffer());
+  assert.strictEqual(buf.readUInt32LE(0), 0x04034b50);
+  assert.strictEqual(buf.readUInt32LE(buf.length - 22), 0x06054b50);
+  const text = buf.toString('utf8');
+  assert.ok(text.includes('word/document.xml'));
+  assert.ok(text.includes('Bio &amp; &lt;Chem&gt;'));
+  assert.ok(text.includes('ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ'));
+});

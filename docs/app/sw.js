@@ -1,7 +1,12 @@
 // Makes AudioFlow work offline: keeps a copy of the app on the phone.
-// App files: the newest version is fetched when there is internet, the saved copy is used when there isn't.
-// Library files (vendor/ and the speech engine from jsDelivr): saved once and reused.
-const SHELL = 'audioflow-shell-v1';
+// The app opens from that copy (fast, works without internet). When a new version is published,
+// the phone downloads it in the background and the app shows "Update available, Reload".
+//
+// BUILD changes automatically whenever an app file changes: run `cd phone && npm run stamp`
+// after editing docs/app (the tests remind you if you forget).
+const VERSION = '0.2.0';
+const BUILD = 'fd216def21';
+const SHELL = `audioflow-shell-${VERSION}-${BUILD}`;
 const LIBS = 'audioflow-libs-v1';
 const FILES = [
   './',
@@ -12,21 +17,31 @@ const FILES = [
   'drive.js',
   'config.js',
   'exporters.js',
+  'docx.js',
+  'summarizer.js',
   'audio-utils.js',
   'encoder-worker.js',
   'recorder-worklet.js',
   'transcribe-worker.js',
+  'captions-worker.js',
+  'summarize-worker.js',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png',
   'apple-touch-icon.png',
   'vendor/lamejs.js',
 ];
-// Speech-to-text engine from jsDelivr (fixed versions, so a saved copy never goes out of date).
+// Speech and summary engine from jsDelivr (fixed versions, so a saved copy never goes out of date).
 const CDN = 'https://cdn.jsdelivr.net/npm/';
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // The very first install takes over at once; later versions wait until the person taps "Reload".
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
+  if (!self.registration.active) self.skipWaiting();
+});
+
+self.addEventListener('message', (e) => {
+  if (e.data === 'skip-waiting') self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
@@ -37,22 +52,15 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-function timeout(ms) {
-  return new Promise((_, reject) => setTimeout(() => reject(new Error('slow')), ms));
-}
-
-async function networkFirst(req) {
+async function fromShell(req) {
   const cache = await caches.open(SHELL);
-  try {
-    const res = await Promise.race([fetch(req, { cache: 'no-cache' }), timeout(4000)]);
-    if (res.ok) cache.put(req, res.clone());
-    return res;
-  } catch {
-    const hit = await cache.match(req, { ignoreSearch: true });
-    if (hit) return hit;
-    if (req.mode === 'navigate') return cache.match('index.html');
-    throw new Error('offline');
+  const hit = await cache.match(req, { ignoreSearch: true });
+  if (hit) return hit;
+  if (req.mode === 'navigate') {
+    const index = await cache.match('index.html');
+    if (index) return index;
   }
+  return fetch(req);
 }
 
 async function cacheFirst(req) {
@@ -72,5 +80,5 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return; // Google, model downloads: not touched here
   if (!url.pathname.startsWith(new URL('./', self.registration.scope).pathname)) return;
   if (url.pathname.includes('/vendor/')) e.respondWith(cacheFirst(req));
-  else e.respondWith(networkFirst(req));
+  else e.respondWith(fromShell(req));
 });
