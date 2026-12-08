@@ -7,7 +7,7 @@ const { app, shell, safeStorage } = require('electron');
 const { OAuth2Client } = require('google-auth-library');
 
 const SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/drive.file'];
-const FOLDER_NAME = 'Lecture Recorder';
+const FOLDER_NAME = 'AudioFlow';
 
 function loadClientConfig() {
   const envId = process.env.GOOGLE_CLIENT_ID;
@@ -105,7 +105,7 @@ class Drive {
         const ok = q.get('code') && q.get('state') === state;
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(`<html><body style="font-family:sans-serif;text-align:center;padding-top:80px">
-          <h2>${ok ? 'Signed in! You can close this tab and go back to Lecture Recorder.' : 'Sign-in was cancelled.'}</h2></body></html>`);
+          <h2>${ok ? 'Signed in! You can close this tab and go back to AudioFlow.' : 'Sign-in was cancelled.'}</h2></body></html>`);
         clearTimeout(timer);
         ok ? resolve(q.get('code')) : reject(new Error(q.get('error') || 'Sign-in failed.'));
       });
@@ -157,7 +157,7 @@ class Drive {
     return (this.folderId = created.id);
   }
 
-  // Uploads a file into the "Lecture Recorder" folder. Pass asGoogleDoc to turn a .txt into a Google Doc.
+  // Uploads a file into the "AudioFlow" folder. Pass asGoogleDoc to turn a .txt into a Google Doc.
   async upload(filePath, { name, mimeType, asGoogleDoc = false, existingId = null } = {}) {
     const folderId = await this.ensureFolder();
     const meta = { name: name || path.basename(filePath) };

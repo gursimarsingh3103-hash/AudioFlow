@@ -1,12 +1,12 @@
 {
-  "name": "lecture-recorder",
-  "productName": "Lecture Recorder",
+  "name": "audioflow",
+  "productName": "AudioFlow",
   "version": "0.1.0",
   "description": "Record lectures as MP3, transcribe them on your own computer with speaker labels, and save to your device or Google Drive. No API keys needed.",
   "main": "src/main/main.js",
   "license": "MIT",
-  "author": "Lecture Recorder contributors",
-  "homepage": "https://github.com/gursimarsingh3103-hash/lecture-recorder",
+  "author": "AudioFlow contributors",
+  "homepage": "https://github.com/gursimarsingh3103-hash/audioflow",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
@@ -27,8 +27,8 @@
     "electron-builder": "^26.0.0"
   },
   "build": {
-    "appId": "io.github.lecturerecorder.app",
-    "productName": "Lecture Recorder",
+    "appId": "io.github.audioflow.app",
+    "productName": "AudioFlow",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": [
       "src/**/*",
@@ -45,17 +45,17 @@
       "identity": "-",
       "hardenedRuntime": false,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Lecture Recorder needs the microphone to record your lectures."
+        "NSMicrophoneUsageDescription": "AudioFlow needs the microphone to record your lectures."
       }
     },
-    "dmg": { "artifactName": "Lecture-Recorder-${version}-mac-${arch}.${ext}" },
+    "dmg": { "artifactName": "AudioFlow-${version}-mac-${arch}.${ext}" },
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "Lecture-Recorder-${version}-windows-setup.${ext}"
+      "artifactName": "AudioFlow-${version}-windows-setup.${ext}"
     },
     "publish": null
   }

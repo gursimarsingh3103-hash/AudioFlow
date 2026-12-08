@@ -1,4 +1,4 @@
-# Lecture Recorder
+# AudioFlow
 
 **Record your lectures, get a transcript with speaker labels, and keep everything on your computer or your Google Drive. Free, open source, and no API keys.**
 
@@ -18,13 +18,13 @@ Go to the [**Releases**](../../releases) page and download:
 
 | Your computer | File |
 |---|---|
-| Mac with Apple chip (M1 and newer) | `Lecture-Recorder-…-mac-arm64.dmg` |
-| Mac with Intel chip | `Lecture-Recorder-…-mac-x64.dmg` |
-| Windows | `Lecture-Recorder-…-windows-setup.exe` |
+| Mac with Apple chip (M1 and newer) | `AudioFlow-…-mac-arm64.dmg` |
+| Mac with Intel chip | `AudioFlow-…-mac-x64.dmg` |
+| Windows | `AudioFlow-…-windows-setup.exe` |
 
 **First time opening it**
 
-- **Mac:** open the .dmg and drag the app to Applications. Because the app isn't signed by Apple yet, the first time **right-click the app → Open → Open**. If macOS says the app "is damaged", open Terminal and run `xattr -cr "/Applications/Lecture Recorder.app"`, then open it again.
+- **Mac:** open the .dmg and drag the app to Applications. Because the app isn't signed by Apple yet, the first time **right-click the app → Open → Open**. If macOS says the app "is damaged", open Terminal and run `xattr -cr "/Applications/AudioFlow.app"`, then open it again.
 - **Windows:** if you see "Windows protected your PC", click **More info → Run anyway**.
 
 The first transcription downloads the free speech models once (about 250 MB for the default "Base" accuracy). After that everything works without internet, except Google Drive.
@@ -32,7 +32,7 @@ The first transcription downloads the free speech models once (about 250 MB for 
 ## Privacy
 
 - Audio and transcripts are processed **only on your computer**.
-- With Google Drive, the app can only see the files it created itself (in a "Lecture Recorder" folder). It cannot read the rest of your Drive.
+- With Google Drive, the app can only see the files it created itself (in a "AudioFlow" folder). It cannot read the rest of your Drive.
 - "Send to my AI" just copies text and opens a website. The app never sends your transcript anywhere by itself.
 
 ## For developers
@@ -40,8 +40,8 @@ The first transcription downloads the free speech models once (about 250 MB for 
 You need [Node.js 22](https://nodejs.org) and Git.
 
 ```bash
-git clone https://github.com/gursimarsingh3103-hash/lecture-recorder.git
-cd lecture-recorder
+git clone https://github.com/gursimarsingh3103-hash/audioflow.git
+cd audioflow
 npm install
 npm start          # opens the app
 npm test           # runs the tests

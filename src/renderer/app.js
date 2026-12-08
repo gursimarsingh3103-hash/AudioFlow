@@ -284,7 +284,7 @@ function renderDetail() {
     ${j && (busy || j.state === 'error') ? `<div class="status-line ${j.state === 'error' ? 'err' : ''}">${esc(j.step)}${j.percent != null && busy ? ` (${j.percent}%)` : ''}${busy && j.percent != null ? `<div class="progress"><div style="width:${j.percent}%"></div></div>` : ''}</div>` : ''}
     <div class="actions">
       <button class="btn" id="aTranscribe" ${busy || !r.hasLocalAudio ? 'disabled' : ''}>${r.transcript ? 'Transcribe again' : 'Transcribe'}</button>
-      <div class="menu-wrap"><button class="btn ghost" id="aAi" ${r.transcript ? '' : 'disabled'}>Send to my AI ▾</button></div>
+      <div class="menu-wrap"><button class="btn ghost" id="aAi">Send to my AI ▾</button></div>
       <div class="menu-wrap"><button class="btn ghost" id="aExport" ${r.transcript ? '' : 'disabled'}>Export ▾</button></div>
       <button class="btn ghost" id="aDrive" ${busy ? 'disabled' : ''}>${r.drive && r.drive.audioId ? 'Update on Drive' : 'Save to Google Drive'}</button>
       <button class="btn ghost" id="aReveal">Show in folder</button>
@@ -399,7 +399,13 @@ function wireDetail(r) {
     await api.transcribe(r.id, { language: $('#tLang').value, numSpeakers: Number($('#tSpk').value) });
     detailTab = 'transcript';
   }));
-  $('#aAi').addEventListener('click', async (e) => {
+  $('#aAi').addEventListener('click', (e) => guard(async () => {
+    // Remember the button now: after an "await", e.currentTarget is no longer set.
+    const button = e.currentTarget;
+    if (!r.transcript) {
+      toast(jobs[r.id] && ['working', 'queued'].includes(jobs[r.id].state) ? 'The transcript is still being made. Try again when it is ready.' : 'Press Transcribe first. Then you can send the transcript to your AI.', 6000);
+      return;
+    }
     const platforms = await api.aiPlatforms();
     const items = Object.entries(platforms)
       .filter(([k]) => k !== 'custom' || settings.aiCustomUrl)
@@ -411,8 +417,8 @@ function wireDetail(r) {
       await navigator.clipboard.writeText(turnsOf(r).map((t) => `${t.speaker ? speakerLabel(r, t.speaker) + ': ' : ''}${t.text}`).join('\n\n'));
       toast('Transcript copied.');
     }]);
-    openMenu(e.currentTarget, items);
-  });
+    openMenu(button, items);
+  }));
   $('#aExport').addEventListener('click', (e) => openMenu(e.currentTarget, [
     ['Text file (.txt)', async () => (await api.exportAs(r.id, 'txt')) && toast('Exported.')],
     ['Markdown (.md)', async () => (await api.exportAs(r.id, 'md')) && toast('Exported.')],
@@ -459,7 +465,7 @@ api.onJob((j) => {
   jobs[j.id] = j;
   if (j.state === 'error') toast(j.step, 8000);
   // Refresh at most once a second so the audio player is not interrupted too often.
-  if (!$('#view-library').classList.contains('hidden') && !refreshPending) {
+  if (!$('#view-library').classList.contains('hidden') && !refreshPending && !document.querySelector('.menu')) {
     refreshPending = true;
     setTimeout(() => {
       refreshPending = false;

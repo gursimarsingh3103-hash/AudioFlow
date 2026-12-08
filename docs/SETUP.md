@@ -23,10 +23,10 @@ This is everything **you, the developer**, set up once. People who download the 
 1. In Antigravity, open the **Terminal** menu → **New Terminal**.
 2. Download the code (only the first time):
    ```bash
-   git clone https://github.com/gursimarsingh3103-hash/lecture-recorder.git
+   git clone https://github.com/gursimarsingh3103-hash/audioflow.git
    ```
    (If the repository is private, Antigravity/Git will ask you to sign in to GitHub.)
-3. **File → Open Folder…** and pick the `lecture-recorder` folder.
+3. **File → Open Folder…** and pick the `audioflow` folder.
 4. In the terminal, install the app's building blocks (takes 1–3 minutes):
    ```bash
    npm install
@@ -35,7 +35,7 @@ This is everything **you, the developer**, set up once. People who download the 
    ```bash
    npm start
    ```
-   The Lecture Recorder window opens. Close it to stop.
+   The AudioFlow window opens. Close it to stop.
 
 **Using the AI agent in Antigravity**
 
@@ -65,14 +65,14 @@ Each push to `main` makes GitHub build fresh installers (see step 3).
 
 The app ships with *your* Google "OAuth client", so users only click **Sign in with Google**. It uses the `drive.file` permission, which Google classes as **non-sensitive**: the app can only see files it creates. That means **no expensive security audit** is needed.
 
-1. Go to <https://console.cloud.google.com>, sign in, and create a project (top bar → project picker → **New project**, name it "Lecture Recorder").
+1. Go to <https://console.cloud.google.com>, sign in, and create a project (top bar → project picker → **New project**, name it "AudioFlow").
 2. **Turn on the Drive API:** search for "Google Drive API" in the top search bar → **Enable**.
 3. **Set up the consent screen:** left menu → **Google Auth Platform** (older screens call it "OAuth consent screen") → **Get started**.
-   - App name: `Lecture Recorder`. Support email: yours.
+   - App name: `AudioFlow`. Support email: yours.
    - Audience: **External**.
    - Contact email: yours. Agree and **Create**.
 4. **Data Access** → **Add or remove scopes** → tick `.../auth/drive.file`, plus `openid` and `.../auth/userinfo.email` → **Update** → **Save**.
-5. **Clients** → **Create client** → Application type **Desktop app** → name it "Lecture Recorder desktop" → **Create**. Copy the **Client ID** and **Client secret**.
+5. **Clients** → **Create client** → Application type **Desktop app** → name it "AudioFlow desktop" → **Create**. Copy the **Client ID** and **Client secret**.
    (For desktop apps Google doesn't treat this "secret" as really secret: it's normal to ship it inside the app. Still, don't paste it in public chats.)
 6. **Audience** → **Publish app** (moves from "Testing" to "In production").
    - While in *Testing*, only up to 100 test users you list by email can sign in, and their sign-in expires after 7 days.
@@ -118,6 +118,6 @@ You can ship without signing first and add it later.
 | `npm` is not recognised | Reinstall Node.js, then close and reopen Antigravity. |
 | "Google sign-in is not set up in this build" | Step 2.7: add the secrets / `.env`, then rebuild or `npm run write-oauth`. |
 | "Access blocked: app has not completed verification" | Your app is still in *Testing*: add your email under **Audience → Test users**, or publish it (step 2.6). |
-| Mac: no sound recorded | System Settings → Privacy & Security → Microphone → turn on Lecture Recorder. |
+| Mac: no sound recorded | System Settings → Privacy & Security → Microphone → turn on AudioFlow. |
 | Transcription is slow | Settings → Accuracy → choose "Tiny" or "Base". A 1-hour lecture takes roughly 5–20 minutes on a laptop. |
 | Speakers are mixed up | Click **Transcribe again** and set the number of speakers. |

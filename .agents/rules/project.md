@@ -1,4 +1,4 @@
-# Lecture Recorder: notes for the AI agent
+# AudioFlow: notes for the AI agent
 
 This is an Electron desktop app (macOS + Windows) written in plain JavaScript, no build step.
 

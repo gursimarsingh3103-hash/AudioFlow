@@ -1,8 +1,8 @@
-# Privacy policy for Lecture Recorder
+# Privacy policy for AudioFlow
 
 _Last updated: December 2026_
 
-Lecture Recorder is a free, open-source desktop app. It has no servers and collects no data about you.
+AudioFlow is a free, open-source desktop app. It has no servers and collects no data about you.
 
 **Recordings and transcripts.** Audio is recorded and transcribed entirely on your computer. Files are saved in a folder you choose and, if you turn it on, in your own Google Drive.
 

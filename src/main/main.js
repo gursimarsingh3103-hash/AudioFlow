@@ -10,6 +10,7 @@ const { Library } = require('./library');
 const { Drive } = require('./drive');
 const models = require('./models');
 const exporters = require('./exporters');
+const { migrateFromOldName } = require('./migrate');
 
 // ffmpeg ships inside the app. In an installed app it lives outside the .asar archive.
 const ffmpegPath = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
@@ -48,13 +49,15 @@ const AI_PLATFORMS = {
   custom: { label: 'Other (my own link)', url: '' },
 };
 let settings;
+
 function loadSettings() {
+  migrateFromOldName(app.getPath('appData'), app.getPath('userData'), app.getPath('documents'));
   try {
     settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) };
   } catch {
     settings = { ...DEFAULTS };
   }
-  if (!settings.libraryDir) settings.libraryDir = path.join(app.getPath('documents'), 'Lecture Recorder');
+  if (!settings.libraryDir) settings.libraryDir = path.join(app.getPath('documents'), 'AudioFlow');
 }
 function saveSettings(changes) {
   settings = { ...settings, ...changes };
@@ -226,7 +229,7 @@ function registerIpc() {
 
   ipcMain.handle('rec:start', (_e, title) => {
     const rec = library.create(title);
-    const tmp = path.join(os.tmpdir(), `lecture-recorder-${rec.id}.webm`);
+    const tmp = path.join(os.tmpdir(), `audioflow-${rec.id}.webm`);
     live.set(rec.id, { tmp, fd: fs.openSync(tmp, 'w') });
     return rec;
   });
@@ -345,7 +348,7 @@ function createWindow() {
     height: 780,
     minWidth: 900,
     minHeight: 600,
-    title: 'Lecture Recorder',
+    title: 'AudioFlow',
     backgroundColor: '#f6f5f2',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
