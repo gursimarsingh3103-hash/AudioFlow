@@ -313,7 +313,8 @@ function getWorker() {
     tWorker = new Worker('transcribe-worker.js', { type: 'module' });
     tWorker.onmessage = onWorkerMessage;
     tWorker.onerror = (e) => {
-      toast('Transcription could not start: ' + (e.message || 'this browser may be too old.'), 8000);
+      toast("Couldn't load the speech engine. The first time, it needs internet (then it works offline). Connect and try again.", 8000);
+      tWorker = null;
       endTranscription();
     };
   }
