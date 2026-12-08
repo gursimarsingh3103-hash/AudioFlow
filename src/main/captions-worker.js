@@ -1,7 +1,7 @@
 // Live captions while recording. Runs in its own background process.
 // The window sends small pieces of 16 kHz audio. A voice detector finds where each sentence
 // starts and stops, and Whisper writes it down. Everything stays on this computer.
-const { cleanText, SAMPLE_RATE } = require('./transcriber');
+const { cleanText, makeRecognizer, SAMPLE_RATE } = require('./transcriber');
 
 const post = (m) => process.parentPort.postMessage(m);
 const WINDOW = 512; // the voice detector looks at 32 ms at a time
@@ -14,11 +14,12 @@ let current = []; // audio of the sentence being spoken right now (for the grey 
 let currentLen = 0;
 let lastPartialAt = 0;
 let heard = 0; // seconds of audio received
+let isWhisper = true;
 
 function recognize(samples) {
   if (samples.length < SAMPLE_RATE * 0.3) return '';
   const stream = recognizer.createStream();
-  stream.setOption('max_tokens_per_second', '15');
+  if (isWhisper) stream.setOption('max_tokens_per_second', '15');
   stream.acceptWaveform({ sampleRate: SAMPLE_RATE, samples });
   recognizer.decode(stream);
   const text = cleanText(recognizer.getResult(stream).text);
@@ -41,21 +42,15 @@ function start({ models, vadModel, language }) {
   const sherpa = require('sherpa-onnx-node');
   vad = new sherpa.Vad(
     {
-      sileroVad: { model: vadModel, threshold: 0.5, minSilenceDuration: 0.5, minSpeechDuration: 0.25, maxSpeechDuration: 12, windowSize: WINDOW },
+      sileroVad: { model: vadModel, threshold: 0.2, minSilenceDuration: 0.5, minSpeechDuration: 0.25, maxSpeechDuration: 12, windowSize: WINDOW },
       sampleRate: SAMPLE_RATE,
       numThreads: 1,
       debug: false,
     },
     60
   );
-  recognizer = new sherpa.OfflineRecognizer({
-    featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-    modelConfig: {
-      whisper: { encoder: models.encoder, decoder: models.decoder, language: language || '', task: 'transcribe' },
-      tokens: models.tokens,
-      numThreads: 2,
-    },
-  });
+  isWhisper = models.kind !== 'parakeet';
+  recognizer = makeRecognizer(sherpa, models, language, 2);
   post({ type: 'ready' });
 }
 

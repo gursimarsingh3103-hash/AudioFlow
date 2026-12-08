@@ -5,7 +5,8 @@
 **Record your lectures, get a transcript with speaker labels, and keep everything on your computer or your Google Drive. Free, open source, and no API keys.**
 
 - 🎙️ **Record** lectures straight to **MP3** (pause, resume, and press **B** to bookmark important moments)
-- 📝 **Transcribe** on your own computer with Whisper. Works offline after the first setup, in 20+ languages
+- 📝 **Accurate transcripts** on your own computer: NVIDIA's Parakeet model for English (very accurate, with punctuation), Whisper for 20+ other languages. Works offline after the first setup
+- 🖥️ **Record your screen too**, only when you switch it on: slides, Excel demos or online classes are saved as MP4 with the sound, and the transcript jumps to the right moment in the video
 - 👥 **Speaker labels**: "Speaker 1", "Speaker 2"... every time the speaker changes. Click a name to rename it ("Professor")
 - ☁️ **Save where you want**: this computer, your Google Drive, or both. Just click "Sign in with Google"
 - 🧠 **Free summaries**: a short summary and the key points of each lecture, made by a small AI model that runs **on your computer** (no account, no key, works offline)
@@ -59,7 +60,8 @@ Tip: right-click AudioFlow in the Dock → **Options → Keep in Dock**.
 ### Step 3: Start using it
 
 1. Click **Record**, type a title, and press the red button. Press **B** to bookmark important moments. Press the button again to stop.
-2. The MP3 is saved, and the transcript appears in **Library** a few minutes later. The very first time, AudioFlow downloads its free speech models once (about 250 MB). After that it works without internet.
+2. The MP3 is saved, and the transcript appears in **Library** a few minutes later. The very first time, AudioFlow downloads its free speech models once (about 500 MB). After that it works without internet.
+   - Want the screen too? Tick **Record my screen too** before pressing record, then pick your whole screen or one window (like Excel). On a Mac, the first time, allow AudioFlow under **System Settings → Privacy & Security → Screen & System Audio Recording**, then reopen AudioFlow.
 3. In **Settings**, choose where to save (this computer, Google Drive, or both), the language, and the transcription accuracy.
 4. Pick a **Course** on the Record page (or "+ New course…") so lectures stay organised. In Library, choose a course at the top to see and search only its lectures.
 5. Open a lecture's **Summary** tab and click **Make summary**. The first time, AudioFlow downloads a free AI model once (about 1.1 GB); after that it works offline.
@@ -108,7 +110,6 @@ Installers for both systems are built automatically by GitHub Actions. See [docs
 
 ### Ideas for the future (pull requests welcome!)
 
-- Record computer audio too (for online classes on Zoom/Teams/Meet)
 - Auto-sync a folder of recordings to Drive, with retry when offline
 - Flashcards and quizzes from bookmarks
 - Slide/photo capture during a lecture, linked to the timestamp

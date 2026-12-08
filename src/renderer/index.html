@@ -37,6 +37,7 @@
           <label for="micSelect">Microphone</label>
           <select id="micSelect"></select>
         </div>
+        <label class="screen-toggle"><input type="checkbox" id="screenToggle" /> 🖥️ Record my screen too <small>(for slides, Excel demos or online classes; saved as MP4)</small></label>
         <canvas id="meter" width="560" height="64" aria-label="Sound level"></canvas>
         <div class="timer" id="timer">0:00:00</div>
         <div class="rec-controls">
@@ -109,7 +110,7 @@
         <label class="check"><input type="checkbox" id="autoTranscribe" /> Transcribe automatically after recording</label>
         <label class="check"><input type="checkbox" id="uploadTranscript" /> Also save the transcript to Google Drive as a Google Doc</label>
         <label class="check"><input type="checkbox" id="liveCaptions" /> Show live captions while recording</label>
-        <small>The first transcription downloads the free speech models once (100 to 700 MB depending on accuracy). Live captions use the Tiny or Base model so they keep up.</small>
+        <small>For English, "English: most accurate" (Parakeet) gives the best results for both live captions and transcripts. For other languages, AudioFlow uses Whisper Small automatically. The first time, the free speech models download once (about 500 MB).</small>
 
         <h2>Summaries (free, on this computer)</h2>
         <label class="check"><input type="checkbox" id="autoSummarize" /> Make a summary and key points automatically after transcribing</label>
@@ -138,6 +139,27 @@
       </div>
     </section>
   </main>
+
+  <div id="screenPicker" class="modal hidden" role="dialog" aria-label="Choose what to record">
+    <div class="modal-box">
+      <h3>What should AudioFlow record?</h3>
+      <p class="hint" style="text-align:left">Pick your whole screen, or just one window (for example Excel or Zoom).</p>
+      <div class="source-grid" id="sourceGrid"></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn ghost" id="btnPickerCancel">Cancel</button></div>
+    </div>
+  </div>
+  <div id="screenHelp" class="modal hidden" role="dialog" aria-label="Allow screen recording">
+    <div class="modal-box">
+      <h3>Allow AudioFlow to record your screen</h3>
+      <ol>
+        <li>Click <b>Open System Settings</b> below.</li>
+        <li>Under <b>Screen &amp; System Audio Recording</b>, turn on <b>AudioFlow</b> (click <b>+</b> and choose AudioFlow from Applications if it isn't listed).</li>
+        <li>If macOS asks, click <b>Quit &amp; Reopen</b>. Otherwise quit AudioFlow (Cmd + Q) and open it again.</li>
+      </ol>
+      <p class="hint" style="text-align:left">After an AudioFlow update, macOS may ask again. Just turn it off and on once more.</p>
+      <div class="row" style="justify-content:flex-end"><button class="btn ghost" id="btnHelpClose">Close</button><button class="btn" id="btnOpenScreenSettings">Open System Settings</button></div>
+    </div>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
   <script src="app.js"></script>

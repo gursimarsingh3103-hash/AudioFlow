@@ -1,6 +1,6 @@
 // The "main process": opens the window and does everything that needs the computer's
 // file system, ffmpeg, the AI models, or Google Drive.
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, clipboard, session, systemPreferences, utilityProcess } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, clipboard, session, systemPreferences, utilityProcess, desktopCapturer } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -30,8 +30,8 @@ const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const DEFAULTS = {
   libraryDir: null,
   saveTo: 'device', // 'device' | 'drive' | 'both'
-  modelSize: 'base',
-  language: '', // '' = detect automatically
+  modelSize: 'parakeet', // the most accurate English model; Whisper is used for other languages
+  language: 'en', // '' = detect automatically
   diarize: true,
   autoTranscribe: true,
   bitrate: '96k',
@@ -71,6 +71,20 @@ function loadSettings() {
     settings = { ...DEFAULTS };
   }
   if (!settings.libraryDir) settings.libraryDir = path.join(app.getPath('documents'), 'AudioFlow');
+  // 0.3: move people from the small Whisper models (often inaccurate) to Parakeet for English,
+  // and stop "detect automatically" from switching languages in the middle of a lecture.
+  if (!settings.settingsVersion || settings.settingsVersion < 3) {
+    if (settings.language === '') settings.language = 'en';
+    if (['tiny', 'base'].includes(settings.modelSize) && settings.language === 'en') settings.modelSize = 'parakeet';
+    saveSettings({ settingsVersion: 3 });
+  }
+}
+
+// Parakeet only understands English. For another language, the accurate Whisper "small" model is used.
+function speechModelFor(language) {
+  const lang = language ?? settings.language;
+  if (settings.modelSize === 'parakeet' && lang && lang !== 'en') return 'small';
+  return settings.modelSize;
 }
 function saveSettings(changes) {
   settings = { ...settings, ...changes };
@@ -122,6 +136,12 @@ async function uploadToDrive(id) {
     driveInfo.audioId = r.id;
     driveInfo.audioLink = r.webViewLink;
   }
+  if (rec.hasLocalVideo && !driveInfo.videoId) {
+    jobUpdate(id, { state: 'working', step: 'Uploading the screen recording to Google Drive' });
+    const r = await drive.upload(library.videoPath(rec), { name: rec.videoFile, mimeType: 'video/mp4' });
+    driveInfo.videoId = r.id;
+    driveInfo.videoLink = r.webViewLink;
+  }
   if (rec.transcript && settings.uploadTranscript) {
     const txt = path.join(os.tmpdir(), `lr-${id}.txt`);
     fs.writeFileSync(txt, exporters.toText(rec));
@@ -153,6 +173,9 @@ async function finishSaving(id) {
     const rec = await uploadToDrive(id);
     if (settings.saveTo === 'drive' && rec.drive.audioId && rec.hasLocalAudio) {
       fs.rmSync(library.audioPath(rec), { force: true });
+    }
+    if (settings.saveTo === 'drive' && rec.drive.videoId && rec.hasLocalVideo) {
+      fs.rmSync(library.videoPath(rec), { force: true });
     }
   } catch (e) {
     jobUpdate(id, { state: 'error', step: `Drive upload failed: ${e.message.replace(/\.$/, '')}. The recording is still saved on this computer.` });
@@ -197,7 +220,7 @@ async function pump() {
   try {
     const rec = library.get(id);
     if (!rec.hasLocalAudio) throw new Error('The audio is not on this computer, so it cannot be transcribed.');
-    const size = settings.modelSize;
+    const size = speechModelFor(opts.language);
     const paths = await models.ensureModels(modelsDir(), size, (p) => jobUpdate(id, { state: 'working', ...p }));
     const result = await runWorker(
       'transcribe-worker.js',
@@ -269,7 +292,9 @@ async function pumpSummaries() {
 const captions = new Map(); // recording id -> { child, ready }
 
 async function startCaptions(id) {
-  const size = ['tiny', 'base'].includes(settings.modelSize) ? settings.modelSize : 'base';
+  // Captions must keep up with the speaker: Parakeet is fast enough; for Whisper use Tiny or Base.
+  const best = speechModelFor();
+  const size = ['parakeet', 'tiny', 'base'].includes(best) ? best : 'base';
   const say = (data) => send('captions', { id, ...data });
   const entry = { child: null, ready: false, stopped: false };
   captions.set(id, entry);
@@ -307,11 +332,12 @@ function stopCaptions(id) {
 }
 
 // ---------- Recording ----------
+let screenSourceId = null; // the screen or window the user picked to record
 // While recording, the window streams small audio pieces here and we append them to a temp file,
 // so even a crash keeps what was recorded so far.
 const live = new Map(); // id -> { tmp, fd }
 
-async function finishRecording(id, { bookmarks = [] } = {}) {
+async function finishRecording(id, { bookmarks = [], videoMime = '' } = {}) {
   const l = live.get(id);
   if (!l) throw new Error('No recording in progress');
   stopCaptions(id);
@@ -320,9 +346,28 @@ async function finishRecording(id, { bookmarks = [] } = {}) {
   const rec = library.get(id);
   jobUpdate(id, { state: 'working', step: 'Saving MP3' });
   await runFfmpeg(['-i', l.tmp, '-vn', '-ac', '1', '-codec:a', 'libmp3lame', '-b:a', settings.bitrate, library.audioPath(rec)]);
+  let videoSaved = false;
+  if (l.screen) {
+    jobUpdate(id, { state: 'working', step: 'Saving the screen recording (MP4)' });
+    const out = library.videoPath(rec);
+    const encode = ['-i', l.tmp, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out];
+    try {
+      // Most computers record H.264 directly, so the video only needs repackaging (takes seconds).
+      if (/mp4|avc1|h264/i.test(videoMime)) await runFfmpeg(['-i', l.tmp, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out]);
+      else await runFfmpeg(encode);
+      videoSaved = true;
+    } catch {
+      try {
+        await runFfmpeg(encode);
+        videoSaved = true;
+      } catch (e) {
+        jobUpdate(id, { state: 'error', step: `The screen recording could not be saved: ${e.message}` });
+      }
+    }
+  }
   fs.rmSync(l.tmp, { force: true });
   const duration = await probeDuration(library.audioPath(rec));
-  library.update(id, { bookmarks, duration, hasLocalAudio: true });
+  library.update(id, { bookmarks, duration, hasLocalAudio: true, ...(videoSaved ? { videoFile: rec.videoFile } : { videoFile: null }) });
   jobUpdate(id, { state: 'idle', step: 'Saved' });
   send('library:changed');
   if (settings.autoTranscribe) enqueueTranscription(id);
@@ -340,15 +385,35 @@ function registerIpc() {
     return settings;
   });
 
+  // Screen recording (only when the user switches it on).
+  ipcMain.handle('screen:access', () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'));
+  ipcMain.handle('screen:sources', async () => {
+    const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 200 } });
+    const status = process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted';
+    return {
+      status,
+      sources: sources
+        .filter((s) => s.name !== 'AudioFlow' && !(win && s.id === win.getMediaSourceId()))
+        .map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen'), thumb: s.thumbnail.toDataURL() })),
+    };
+  });
+  ipcMain.handle('screen:choose', (_e, id) => {
+    screenSourceId = id;
+  });
+  ipcMain.handle('screen:openSettings', () => {
+    if (process.platform === 'darwin') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+  });
+
   ipcMain.handle('mic:access', async () => {
     if (process.platform === 'darwin') return systemPreferences.askForMediaAccess('microphone');
     return true;
   });
 
-  ipcMain.handle('rec:start', (_e, title, course) => {
-    const rec = library.create(title, course);
+  ipcMain.handle('rec:start', (_e, title, course, opts = {}) => {
+    let rec = library.create(title, course);
+    if (opts.screen) rec = library.update(rec.id, { videoFile: `${rec.folder}.mp4` });
     const tmp = path.join(os.tmpdir(), `audioflow-${rec.id}.webm`);
-    live.set(rec.id, { tmp, fd: fs.openSync(tmp, 'w') });
+    live.set(rec.id, { tmp, fd: fs.openSync(tmp, 'w'), screen: !!opts.screen });
     if (settings.liveCaptions) startCaptions(rec.id);
     return rec;
   });
@@ -397,7 +462,7 @@ function registerIpc() {
   });
   ipcMain.handle('lib:reveal', (_e, id) => {
     const rec = library.get(id);
-    shell.showItemInFolder(rec.hasLocalAudio ? library.audioPath(rec) : path.join(library.folderOf(rec), 'recording.json'));
+    shell.showItemInFolder(rec.hasLocalVideo ? library.videoPath(rec) : rec.hasLocalAudio ? library.audioPath(rec) : path.join(library.folderOf(rec), 'recording.json'));
   });
   ipcMain.handle('lib:openLink', (_e, url) => {
     if (/^https:\/\/(docs|drive)\.google\.com\//.test(url)) shell.openExternal(url);
@@ -537,10 +602,13 @@ async function checkUpdates(manual = false) {
 // Plays local MP3s in the window, with seeking support.
 function registerMediaProtocol() {
   protocol.handle('lr-media', async (req) => {
-    const id = new URL(req.url).pathname.replace(/^\//, '');
+    const u = new URL(req.url);
+    const id = u.pathname.replace(/^\//, '');
+    const isVideo = u.host === 'video';
     let file;
     try {
-      file = library.audioPath(library.get(id));
+      const r = library.get(id);
+      file = isVideo ? library.videoPath(r) : library.audioPath(r);
     } catch {
       return new Response('Not found', { status: 404 });
     }
@@ -554,7 +622,7 @@ function registerMediaProtocol() {
       return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), {
         status: 206,
         headers: {
-          'Content-Type': 'audio/mpeg',
+          'Content-Type': isVideo ? 'video/mp4' : 'audio/mpeg',
           'Content-Length': String(end - start + 1),
           'Content-Range': `bytes ${start}-${end}/${size}`,
           'Accept-Ranges': 'bytes',
@@ -563,7 +631,7 @@ function registerMediaProtocol() {
     }
     const { Readable } = require('stream');
     return new Response(Readable.toWeb(fs.createReadStream(file)), {
-      headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(size), 'Accept-Ranges': 'bytes' },
+      headers: { 'Content-Type': isVideo ? 'video/mp4' : 'audio/mpeg', 'Content-Length': String(size), 'Accept-Ranges': 'bytes' },
     });
   });
 }
@@ -599,6 +667,18 @@ app.whenReady().then(() => {
   library = new Library(() => settings.libraryDir);
   drive = new Drive();
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media'));
+  // Gives the window the screen or window the user picked in AudioFlow's own picker,
+  // plus the computer's sound ("loopback"), so Zoom/Teams audio is recorded too.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, cb) => {
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+      const src = sources.find((s) => s.id === screenSourceId) || sources.find((s) => s.id.startsWith('screen'));
+      if (!src) return cb({});
+      cb(request.audioRequested && process.platform !== 'linux' ? { video: src, audio: 'loopback' } : { video: src });
+    } catch {
+      cb({});
+    }
+  });
   registerMediaProtocol();
   registerIpc();
   createWindow();

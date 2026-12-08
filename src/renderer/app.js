@@ -92,33 +92,116 @@ function renderLiveBookmarks() {
   $('#liveBookmarks').innerHTML = rec.bookmarks.map((b) => `<li>${clock(b.t)} — ${esc(b.label)}</li>`).join('');
 }
 
+// ---------------- Screen recording (only when switched on) ----------------
+function showModal(id, on) {
+  $(id).classList.toggle('hidden', !on);
+}
+$('#btnHelpClose').addEventListener('click', () => showModal('#screenHelp', false));
+$('#btnOpenScreenSettings').addEventListener('click', () => api.openScreenSettings());
+
+// Shows AudioFlow's picker and resolves with the chosen source id, or null if cancelled.
+async function pickScreen() {
+  if (api.platform === 'darwin' && ['denied', 'restricted'].includes(await api.screenAccess())) {
+    showModal('#screenHelp', true);
+    return null;
+  }
+  const { status, sources } = await api.screenSources(); // on a Mac the first time, this shows Apple's permission question
+  if (api.platform === 'darwin' && status !== 'granted') {
+    showModal('#screenHelp', true);
+    return null;
+  }
+  if (!sources.length) throw new Error('No screen or window was found to record.');
+  return new Promise((resolve) => {
+    const grid = $('#sourceGrid');
+    const sorted = [...sources].sort((a, b) => b.screen - a.screen);
+    grid.innerHTML = sorted.map((src, i) => `<button class="source" data-i="${i}"><img src="${src.thumb}" alt="" /><span>${src.screen ? '🖥️ ' : ''}${esc(src.screen && sorted.filter((x) => x.screen).length === 1 ? 'Whole screen' : src.name)}</span></button>`).join('');
+    const done = (v) => {
+      showModal('#screenPicker', false);
+      resolve(v);
+    };
+    grid.querySelectorAll('.source').forEach((b) => b.addEventListener('click', () => done(sorted[b.dataset.i].id)));
+    $('#btnPickerCancel').onclick = () => done(null);
+    showModal('#screenPicker', true);
+  });
+}
+
+async function getScreenStream() {
+  const id = await pickScreen();
+  if (!id) return null;
+  await api.chooseScreen(id);
+  const video = { frameRate: { ideal: 15, max: 30 } };
+  try {
+    return await navigator.mediaDevices.getDisplayMedia({ video, audio: true });
+  } catch {
+    // Some computers can't record their own sound: record the screen and the microphone only.
+    return navigator.mediaDevices.getDisplayMedia({ video, audio: false });
+  }
+}
+
+function pickVideoMime() {
+  const options = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  return options.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+}
+
 async function startRecording() {
   const allowed = await api.micAccess();
   if (!allowed) return toast('Microphone access is off. Turn it on in System Settings > Privacy & Security > Microphone.', 8000);
+  const withScreen = $('#screenToggle').checked;
+  rec.display = null;
+  if (withScreen) {
+    rec.display = await getScreenStream();
+    if (!rec.display) return; // cancelled, or permission needed
+  }
   const deviceId = $('#micSelect').value;
-  rec.stream = await navigator.mediaDevices.getUserMedia({
+  rec.mic = await navigator.mediaDevices.getUserMedia({
     audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
   });
   loadMics(); // labels become visible after permission is granted
+
+  // Mix the microphone with the computer's sound (when recording the screen) into one track.
+  rec.ctx = new AudioContext();
+  const mix = rec.ctx.createMediaStreamDestination();
+  rec.analyser = rec.ctx.createAnalyser();
+  rec.analyser.fftSize = 1024;
+  const micSrc = rec.ctx.createMediaStreamSource(rec.mic);
+  micSrc.connect(mix);
+  micSrc.connect(rec.analyser);
+  const sysTrack = rec.display && rec.display.getAudioTracks().find((t) => t.readyState === 'live');
+  if (sysTrack) {
+    const sysSrc = rec.ctx.createMediaStreamSource(new MediaStream([sysTrack]));
+    sysSrc.connect(mix);
+    sysSrc.connect(rec.analyser);
+  } else if (rec.display) {
+    toast("Recording your screen and microphone. (This computer's own sound can't be recorded.)", 7000);
+  }
+  rec.stream = withScreen ? mix.stream : rec.mic; // used for live captions
+
+  let mimeType = 'audio/webm;codecs=opus';
+  let recordStream = rec.mic;
+  if (rec.display) {
+    mimeType = pickVideoMime();
+    recordStream = new MediaStream([rec.display.getVideoTracks()[0], mix.stream.getAudioTracks()[0]]);
+    rec.display.getVideoTracks()[0].addEventListener('ended', () => {
+      if (rec.id) toast('Screen sharing stopped. AudioFlow keeps recording the sound until you press Stop.', 7000);
+    });
+  }
+  rec.videoMime = rec.display ? mimeType : '';
+
   rec.starting = true;
   resetCaptions();
   const course = ['__new', ''].includes($('#courseSelect').value) ? '' : $('#courseSelect').value;
-  const r = await api.startRecording($('#recTitle').value.trim() || 'Lecture', course);
+  const r = await api.startRecording($('#recTitle').value.trim() || 'Lecture', course, { screen: !!rec.display });
   rec.id = r.id;
   rec.starting = false;
   rec.bookmarks = [];
   rec.elapsedBefore = 0;
   rec.paused = false;
   rec.startedAt = performance.now();
-  rec.media = new MediaRecorder(rec.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 128000 });
+  rec.media = new MediaRecorder(recordStream, rec.display ? { mimeType, videoBitsPerSecond: 1500000, audioBitsPerSecond: 128000 } : { mimeType, audioBitsPerSecond: 128000 });
   rec.media.ondataavailable = async (e) => {
     if (e.data && e.data.size) api.sendChunk(rec.id, await e.data.arrayBuffer());
   };
   rec.media.start(1000);
-  rec.ctx = new AudioContext();
-  rec.analyser = rec.ctx.createAnalyser();
-  rec.analyser.fftSize = 1024;
-  rec.ctx.createMediaStreamSource(rec.stream).connect(rec.analyser);
   drawMeter();
   if (settings.liveCaptions) startCaptionAudio();
   rec.tick = setInterval(() => ($('#timer').textContent = clock(elapsed()).padStart(7, '0:')), 250);
@@ -129,6 +212,7 @@ async function startRecording() {
   $('#recTitle').disabled = true;
   $('#micSelect').disabled = true;
   $('#courseSelect').disabled = true;
+  $('#screenToggle').disabled = true;
   $('#recHint').textContent = 'Recording. Press the button again to stop and save.';
   renderLiveBookmarks();
 }
@@ -139,7 +223,8 @@ async function stopRecording() {
   rec.media.stop();
   await stopped;
   await new Promise((r) => setTimeout(r, 300)); // let the last audio piece arrive
-  rec.stream.getTracks().forEach((t) => t.stop());
+  rec.mic.getTracks().forEach((t) => t.stop());
+  if (rec.display) rec.display.getTracks().forEach((t) => t.stop());
   cancelAnimationFrame(rec.raf);
   clearInterval(rec.tick);
   rec.ctx.close();
@@ -152,11 +237,12 @@ async function stopRecording() {
   $('#recTitle').disabled = false;
   $('#micSelect').disabled = false;
   $('#courseSelect').disabled = false;
-  $('#recHint').textContent = 'Saving your MP3...';
+  $('#screenToggle').disabled = false;
+  $('#recHint').textContent = rec.display ? 'Saving your MP3 and screen recording...' : 'Saving your MP3...';
   const bookmarks = rec.bookmarks;
   rec.id = null;
   await guard(async () => {
-    await api.stopRecording(id, { bookmarks });
+    await api.stopRecording(id, { bookmarks, videoMime: rec.videoMime });
     $('#recHint').innerHTML = 'Saved! Find it in your <b>Library</b>.';
     $('#recTitle').value = '';
     $('#timer').textContent = '0:00:00';
@@ -340,6 +426,7 @@ function statusChip(r) {
   const chips = [];
   if (r.transcript) chips.push('<span class="chip ok">Transcript</span>');
   if (r.summary) chips.push('<span class="chip ok">Summary</span>');
+  if (r.hasLocalVideo) chips.push('<span class="chip">Video</span>');
   if (r.drive && r.drive.audioId) chips.push('<span class="chip ok">On Drive</span>');
   if (!r.hasLocalAudio && r.drive && r.drive.audioId) chips.push('<span class="chip">Drive only</span>');
   return chips.join('');
@@ -431,7 +518,7 @@ function renderDetail() {
       ${r.drive && r.drive.audioLink ? `<a data-link="${esc(r.drive.audioLink)}">MP3 on Drive</a>` : ''}
       ${r.drive && r.drive.docLink ? `<a data-link="${esc(r.drive.docLink)}">Transcript on Drive</a>` : ''}
     </div>
-    ${r.hasLocalAudio ? `<audio id="player" controls preload="metadata" src="lr-media://audio/${r.id}"></audio>` : '<p class="hint" style="text-align:left">The MP3 is stored on Google Drive only.</p>'}
+    ${r.hasLocalVideo ? `<video id="player" controls preload="metadata" src="lr-media://video/${r.id}"></video>` : r.hasLocalAudio ? `<audio id="player" controls preload="metadata" src="lr-media://audio/${r.id}"></audio>` : '<p class="hint" style="text-align:left">The MP3 is stored on Google Drive only.</p>'}
     ${j && (busy || j.state === 'error') ? `<div class="status-line ${j.state === 'error' ? 'err' : ''}">${esc(j.step)}${j.percent != null && busy ? ` (${j.percent}%)` : ''}${busy && j.percent != null ? `<div class="progress"><div style="width:${j.percent}%"></div></div>` : ''}</div>` : ''}
     <div class="actions">
       <button class="btn" id="aTranscribe" ${busy || !r.hasLocalAudio ? 'disabled' : ''}>${r.transcript ? 'Transcribe again' : 'Transcribe'}</button>

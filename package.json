@@ -1,7 +1,7 @@
 {
   "name": "audioflow",
   "productName": "AudioFlow",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Record lectures as MP3, transcribe them on your own computer with speaker labels, and save to your device or Google Drive. No API keys needed.",
   "main": "src/main/main.js",
   "license": "MIT",
@@ -59,7 +59,9 @@
       "identity": "-",
       "hardenedRuntime": false,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "AudioFlow needs the microphone to record your lectures."
+        "NSMicrophoneUsageDescription": "AudioFlow needs the microphone to record your lectures.",
+        "NSAudioCaptureUsageDescription": "AudioFlow records your computer's sound (for example a Zoom or Teams lecture) when you choose to record your screen.",
+        "NSScreenCaptureUsageDescription": "AudioFlow records your screen only when you switch on \"Record my screen too\"."
       }
     },
     "dmg": {

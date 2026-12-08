@@ -11,8 +11,15 @@ const { Readable } = require('stream');
 const BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download';
 const HF = 'https://huggingface.co/csukuangfj';
 
-// Whisper speech-to-text models. Bigger = more accurate but slower.
+// Speech-to-text models. Parakeet (NVIDIA, free CC-BY-4.0 licence) is by far the most accurate
+// for English and still fast. Whisper models cover every other language. Bigger = more accurate but slower.
+const PARAKEET = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8';
 const WHISPER_MODELS = {
+  parakeet: {
+    label: 'English: most accurate (recommended, ~480 MB download)',
+    archive: `${BASE}/asr-models/${PARAKEET}.tar.bz2`,
+    englishOnly: true,
+  },
   tiny: { label: 'Tiny (fastest, ~115 MB download)', archive: `${BASE}/asr-models/sherpa-onnx-whisper-tiny.tar.bz2` },
   base: { label: 'Base (good balance, ~210 MB download)', archive: `${BASE}/asr-models/sherpa-onnx-whisper-base.tar.bz2` },
   small: { label: 'Small (more accurate, slower, ~640 MB download)', archive: `${BASE}/asr-models/sherpa-onnx-whisper-small.tar.bz2` },
@@ -28,20 +35,39 @@ const EMBEDDING_URLS = [
 const whisperMirror = (size, file) => `${HF}/sherpa-onnx-whisper-${size}/resolve/main/${file}`;
 
 function modelPaths(modelsDir, size) {
+  const common = {
+    segmentation: path.join(modelsDir, 'segmentation', 'model.onnx'),
+    embedding: path.join(modelsDir, 'speaker-embedding.onnx'),
+    vad: path.join(modelsDir, 'silero_vad.onnx'),
+  };
+  if (size === 'parakeet') {
+    const d = path.join(modelsDir, 'parakeet-v2');
+    return {
+      kind: 'parakeet',
+      whisperDir: d,
+      encoder: path.join(d, 'encoder.int8.onnx'),
+      decoder: path.join(d, 'decoder.int8.onnx'),
+      joiner: path.join(d, 'joiner.int8.onnx'),
+      tokens: path.join(d, 'tokens.txt'),
+      ...common,
+    };
+  }
   const w = path.join(modelsDir, `whisper-${size}`);
   return {
+    kind: 'whisper',
     whisperDir: w,
     encoder: path.join(w, `${size}-encoder.int8.onnx`),
     decoder: path.join(w, `${size}-decoder.int8.onnx`),
     tokens: path.join(w, `${size}-tokens.txt`),
-    segmentation: path.join(modelsDir, 'segmentation', 'model.onnx'),
-    embedding: path.join(modelsDir, 'speaker-embedding.onnx'),
+    ...common,
   };
 }
+const asrFiles = (p) => [p.encoder, p.decoder, p.tokens, ...(p.joiner ? [p.joiner] : [])];
+const mirrorUrl = (size, file) => (size === 'parakeet' ? `${HF}/${PARAKEET}/resolve/main/${file}` : whisperMirror(size, file));
 
 function modelsReady(modelsDir, size) {
   const p = modelPaths(modelsDir, size);
-  return [p.encoder, p.decoder, p.tokens, p.segmentation, p.embedding].every((f) => fs.existsSync(f));
+  return [...asrFiles(p), p.segmentation, p.embedding, p.vad].every((f) => fs.existsSync(f));
 }
 
 async function fetchStream(url, onBytes) {
@@ -127,6 +153,7 @@ async function ensureModels(modelsDir, size, onProgress = () => {}) {
     await firstThatWorks('voice fingerprint model', EMBEDDING_URLS.map((u) => () => downloadFile(u, p.embedding, step)));
   }
   await ensureWhisper(modelsDir, size, onProgress);
+  await ensureVad(modelsDir, onProgress);
   if (!modelsReady(modelsDir, size)) throw new Error('Model download finished but some files are missing.');
   return p;
 }
@@ -134,7 +161,8 @@ async function ensureModels(modelsDir, size, onProgress = () => {}) {
 // Only the speech-to-text part (used for live captions, which don't need speaker detection).
 async function ensureWhisper(modelsDir, size, onProgress = () => {}) {
   const p = modelPaths(modelsDir, size);
-  const whisperFiles = [p.encoder, p.decoder, p.tokens];
+  if (!WHISPER_MODELS[size]) throw new Error(`Unknown model size: ${size}`);
+  const whisperFiles = asrFiles(p);
   if (!whisperFiles.every((f) => fs.existsSync(f))) {
     const step = (done, total) => onProgress({ step: `Downloading speech-to-text model (${size})`, percent: total ? Math.round((done / total) * 100) : null });
     const wanted = new Set(whisperFiles.map((f) => path.basename(f)));
@@ -142,7 +170,7 @@ async function ensureWhisper(modelsDir, size, onProgress = () => {}) {
       () => downloadAndExtract(WHISPER_MODELS[size].archive, (name) => (wanted.has(name) ? path.join(p.whisperDir, name) : null), step),
       async () => {
         for (const f of whisperFiles) {
-          if (!fs.existsSync(f)) await downloadFile(whisperMirror(size, path.basename(f)), f, step);
+          if (!fs.existsSync(f)) await downloadFile(mirrorUrl(size, path.basename(f)), f, step);
         }
       },
     ]);

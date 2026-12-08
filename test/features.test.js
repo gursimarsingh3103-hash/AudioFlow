@@ -118,3 +118,17 @@ test('recordings remember their course', () => {
   assert.strictEqual(lib.get(r.id).course, '');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('speech is kept only where someone talks', () => {
+  const { clipToSpeech } = require('../src/main/transcriber');
+  assert.deepStrictEqual(clipToSpeech(0, 30, [[2, 5], [10, 12], [29.9, 40]]), [[2, 5], [10, 12]]);
+  assert.deepStrictEqual(clipToSpeech(0, 30, null), [[0, 30]]);
+});
+
+test('Parakeet is offered for English and has a download', () => {
+  const models = require('../src/main/models');
+  assert.ok(models.WHISPER_MODELS.parakeet.archive.startsWith('https://github.com/k2-fsa/sherpa-onnx/releases/'));
+  const p = models.modelPaths('/m', 'parakeet');
+  assert.strictEqual(p.kind, 'parakeet');
+  assert.ok(p.joiner.endsWith('joiner.int8.onnx'));
+});

@@ -78,6 +78,107 @@ function splitRange(samples, start, end) {
   return pieces;
 }
 
+// Builds the speech-to-text engine: Parakeet (English) or Whisper (any language).
+function makeRecognizer(sherpa, models, language, numThreads) {
+  const modelConfig =
+    models.kind === 'parakeet'
+      ? {
+          transducer: { encoder: models.encoder, decoder: models.decoder, joiner: models.joiner },
+          modelType: 'nemo_transducer',
+          tokens: models.tokens,
+          numThreads,
+        }
+      : {
+          whisper: { encoder: models.encoder, decoder: models.decoder, language: language || '', task: 'transcribe' },
+          tokens: models.tokens,
+          numThreads,
+        };
+  return new sherpa.OfflineRecognizer({
+    featConfig: { sampleRate: SAMPLE_RATE, featureDim: models.kind === 'parakeet' ? 128 : 80 },
+    modelConfig,
+    decodingMethod: 'greedy_search',
+  });
+}
+
+// Finds where people are actually talking, so silence and background noise are never sent to the
+// speech model (that is where it "invents" words). Returns [[start, end], ...] in seconds.
+function speechRegions(sherpa, vadModel, samples, maxGap = 0.8, threshold = 0.4) {
+  const window = 512;
+  const vad = new sherpa.Vad(
+    {
+      sileroVad: { model: vadModel, threshold, minSilenceDuration: 0.4, minSpeechDuration: 0.2, maxSpeechDuration: 60, windowSize: window },
+      sampleRate: SAMPLE_RATE,
+      numThreads: 1,
+      debug: false,
+    },
+    120
+  );
+  const out = [];
+  const take = () => {
+    while (!vad.isEmpty()) {
+      const seg = vad.front(false);
+      const start = seg.start / SAMPLE_RATE;
+      const end = start + seg.samples.length / SAMPLE_RATE;
+      vad.pop();
+      // Keep a little air around each piece so the first and last words are not cut.
+      const a = Math.max(0, start - 0.25);
+      const b = end + 0.25;
+      const last = out[out.length - 1];
+      if (last && a - last[1] <= maxGap) last[1] = Math.max(last[1], b);
+      else out.push([a, b]);
+    }
+  };
+  for (let i = 0; i + window <= samples.length; i += window) {
+    vad.acceptWaveform(samples.subarray(i, i + window));
+    take();
+  }
+  vad.flush();
+  take();
+  const total = samples.length / SAMPLE_RATE;
+  return out.map(([a, b]) => [a, Math.min(b, total)]);
+}
+
+// Listens to up to 30 seconds of speech and returns a language code such as 'en' or 'hi' ('' if unsure).
+function detectLanguage(sherpa, models, samples, regions, numThreads) {
+  try {
+    const slid = new sherpa.SpokenLanguageIdentification({ whisper: { encoder: models.encoder, decoder: models.decoder }, numThreads });
+    const parts = [];
+    let len = 0;
+    for (const [a, b] of regions || [[0, samples.length / SAMPLE_RATE]]) {
+      const piece = samples.subarray(Math.floor(a * SAMPLE_RATE), Math.floor(b * SAMPLE_RATE));
+      parts.push(piece);
+      len += piece.length;
+      if (len >= 30 * SAMPLE_RATE) break;
+    }
+    const buf = new Float32Array(Math.min(len, 30 * SAMPLE_RATE));
+    let o = 0;
+    for (const p of parts) {
+      const n = Math.min(p.length, buf.length - o);
+      buf.set(p.subarray(0, n), o);
+      o += n;
+      if (o >= buf.length) break;
+    }
+    const stream = slid.createStream();
+    stream.acceptWaveform({ sampleRate: SAMPLE_RATE, samples: buf });
+    const lang = slid.compute(stream);
+    return typeof lang === 'string' ? lang : (lang && lang.lang) || '';
+  } catch {
+    return '';
+  }
+}
+
+// Keeps only the parts of [start, end] where someone is talking.
+function clipToSpeech(start, end, regions) {
+  if (!regions) return [[start, end]];
+  const out = [];
+  for (const [a, b] of regions) {
+    const s = Math.max(a, start);
+    const e = Math.min(b, end);
+    if (e - s > 0.3) out.push([s, e]);
+  }
+  return out;
+}
+
 // Whisper sometimes repeats itself on noise ("b-b-b-b..."). Collapse long repeats.
 function cleanText(t) {
   return (t || '')
@@ -122,23 +223,30 @@ async function transcribe(opts) {
   }
   const speakerCount = opts.diarize === false ? 0 : renumberSpeakers(turns);
 
-  const recognizer = new sherpa.OfflineRecognizer({
-    featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-    modelConfig: {
-      whisper: {
-        encoder: opts.models.encoder,
-        decoder: opts.models.decoder,
-        language: opts.language || '',
-        task: 'transcribe',
-      },
-      tokens: opts.models.tokens,
-      numThreads: threads,
-    },
-  });
+  // Whisper "invents" words in long silences. Speaker detection already skips silence; without it,
+  // a voice detector finds the speech. Parakeet doesn't invent words, so it hears everything
+  // (voice detectors can miss quiet or noisy speech).
+  let regions = null;
+  const needVad = opts.models.kind !== 'parakeet' && opts.diarize === false;
+  if (needVad && opts.models.vad && require('fs').existsSync(opts.models.vad)) {
+    progress({ step: 'Finding the speech', percent: null });
+    regions = speechRegions(sherpa, opts.models.vad, samples, 0.8, 0.2);
+  }
+
+  // Whisper with "detect automatically": decide the language ONCE for the whole lecture.
+  // Otherwise each 30-second piece guesses again and some come out in the wrong language.
+  let language = opts.language || '';
+  if (!language && opts.models.kind !== 'parakeet') {
+    progress({ step: 'Detecting the language', percent: null });
+    language = detectLanguage(sherpa, opts.models, samples, regions, threads);
+  }
+  const recognizer = makeRecognizer(sherpa, opts.models, language, threads);
 
   const pieces = [];
   for (const t of turns) {
-    for (const [a, b] of splitRange(samples, t.start, t.end)) pieces.push({ start: a, end: b, speaker: t.speaker });
+    for (const [s, e] of clipToSpeech(t.start, t.end, regions)) {
+      for (const [a, b] of splitRange(samples, s, e)) pieces.push({ start: a, end: b, speaker: t.speaker });
+    }
   }
 
   const segments = [];
@@ -146,8 +254,8 @@ async function transcribe(opts) {
     const p = pieces[i];
     progress({ step: 'Writing the transcript', percent: Math.round((i / pieces.length) * 100) });
     const stream = recognizer.createStream();
-    // Allow fast talkers and languages with many tokens per second (e.g. Hindi, Chinese).
-    stream.setOption('max_tokens_per_second', '15');
+    // Whisper only: allow fast talkers and languages with many tokens per second (e.g. Hindi, Chinese).
+    if (opts.models.kind !== 'parakeet') stream.setOption('max_tokens_per_second', '15');
     const from = Math.floor(p.start * SAMPLE_RATE);
     const to = Math.min(samples.length, Math.ceil(p.end * SAMPLE_RATE));
     stream.acceptWaveform({ sampleRate: SAMPLE_RATE, samples: samples.subarray(from, to) });
@@ -156,11 +264,11 @@ async function transcribe(opts) {
     if (text) segments.push({ start: round(p.start), end: round(p.end), speaker: p.speaker, text });
   }
   progress({ step: 'Done', percent: 100 });
-  return { duration: round(duration), speakerCount, segments };
+  return { duration: round(duration), speakerCount, segments, language: opts.models.kind === 'parakeet' ? 'en' : language };
 }
 
 function round(x) {
   return Math.round(x * 100) / 100;
 }
 
-module.exports = { transcribe, cleanText, decodeAudio, mergeTurns, renumberSpeakers, splitRange, SAMPLE_RATE };
+module.exports = { transcribe, makeRecognizer, speechRegions, clipToSpeech, cleanText, decodeAudio, mergeTurns, renumberSpeakers, splitRange, SAMPLE_RATE };

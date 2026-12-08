@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld('api', {
   setSettings: call('settings:set'),
   chooseLibrary: call('settings:chooseLibrary'),
   micAccess: call('mic:access'),
+  screenAccess: call('screen:access'),
+  screenSources: call('screen:sources'),
+  chooseScreen: call('screen:choose'),
+  openScreenSettings: call('screen:openSettings'),
 
   startRecording: call('rec:start'),
   sendChunk: (id, buf) => ipcRenderer.send('rec:chunk', id, buf),

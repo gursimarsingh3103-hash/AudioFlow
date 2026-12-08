@@ -57,6 +57,10 @@ class Library {
     return path.join(this.dir(), rec.folder);
   }
 
+  videoPath(rec) {
+    return path.join(this.folderOf(rec), rec.videoFile || `${rec.folder}.mp4`);
+  }
+
   audioPath(rec) {
     return path.join(this.folderOf(rec), rec.audioFile);
   }
@@ -74,6 +78,7 @@ class Library {
         const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
         rec.folder = name; // the user may have renamed the folder
         rec.hasLocalAudio = fs.existsSync(this.audioPath(rec));
+        rec.hasLocalVideo = !!rec.videoFile && fs.existsSync(this.videoPath(rec));
         out.push(rec);
       } catch {
         /* not one of ours */
