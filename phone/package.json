@@ -1,0 +1,11 @@
+{
+  "name": "audioflow-phone-vendor",
+  "private": true,
+  "description": "Copies the MP3 library the AudioFlow phone app (docs/app) uses. Only needed when updating it.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@breezystack/lamejs": "1.2.7"
+  }
+}

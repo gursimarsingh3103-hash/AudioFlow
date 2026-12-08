@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>AudioFlow</title>
+  <meta name="description" content="Free lecture recorder for your phone. Records MP3, transcribes on your phone, works offline. No account or API key." />
+  <meta name="theme-color" content="#111a2d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AudioFlow" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <header class="top">
+    <button id="back" class="icon-btn hidden" aria-label="Back">‹</button>
+    <div class="brand"><img src="icon-192.png" alt="" /> AudioFlow</div>
+    <button id="open-settings" class="icon-btn" aria-label="Settings">⚙︎</button>
+  </header>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <!-- Home: record + list of lectures -->
+  <main id="home" class="view">
+    <section id="install-tip" class="tip hidden"></section>
+
+    <section class="recorder card">
+      <div id="rec-time" class="time">00:00</div>
+      <canvas id="level" width="600" height="56" aria-hidden="true"></canvas>
+      <div id="rec-state" class="muted">Ready to record</div>
+      <div class="rec-buttons">
+        <button id="rec" class="rec-btn" aria-label="Start recording"><span></span></button>
+      </div>
+      <div class="row center">
+        <button id="pause" class="btn ghost hidden">Pause</button>
+        <button id="mark" class="btn ghost hidden">🔖 Bookmark</button>
+      </div>
+      <p class="hint" id="rec-hint">Keep AudioFlow open with the screen on while recording. The screen will stay awake by itself.</p>
+    </section>
+
+    <div class="row between list-head">
+      <h2>Your lectures</h2>
+      <label class="btn ghost small">Import audio<input id="import" type="file" accept="audio/*,video/mp4" hidden /></label>
+    </div>
+    <ul id="list" class="list"></ul>
+    <p id="empty" class="muted center hidden">No lectures yet. Press the red button to record your first one.</p>
+    <p class="muted center tiny">Everything stays on this phone unless you choose to save or send it.</p>
+  </main>
+
+  <!-- One lecture -->
+  <main id="detail" class="view hidden">
+    <input id="title" class="title-input" aria-label="Lecture name" />
+    <div id="meta" class="muted"></div>
+    <audio id="player" controls preload="metadata"></audio>
+
+    <div class="actions">
+      <button id="transcribe" class="btn">Transcribe</button>
+      <button id="ai" class="btn">✨ Send to my AI</button>
+      <button id="save" class="btn ghost">Save or share…</button>
+      <button id="drive" class="btn ghost hidden">Save to Google Drive</button>
+    </div>
+    <div id="progress" class="progress hidden"><div class="bar"><span></span></div><div class="muted" id="progress-text"></div><button id="cancel" class="btn ghost small">Stop</button></div>
+    <div id="drive-status" class="muted small-text"></div>
+
+    <div id="bookmarks" class="bookmarks"></div>
+    <input id="search" class="search hidden" placeholder="Search the transcript" type="search" />
+    <div id="transcript" class="transcript"></div>
+    <button id="delete" class="btn danger">Delete this lecture</button>
+  </main>
+
+  <!-- Save or share -->
+  <dialog id="save-dialog">
+    <h3>Save or share</h3>
+    <p class="muted">On iPhone, choose "Save to Files". On Android, choose where to save it.</p>
+    <div class="stack">
+      <button class="btn" data-save="audio">Recording (MP3)</button>
+      <button class="btn ghost" data-save="txt">Transcript (text)</button>
+      <button class="btn ghost" data-save="md">Transcript (Markdown)</button>
+      <button class="btn ghost" data-save="srt">Subtitles (SRT)</button>
+      <button class="btn ghost" data-save="copy">Copy transcript</button>
+    </div>
+    <form method="dialog"><button class="btn ghost wide">Close</button></form>
+  </dialog>
+
+  <!-- Send to my AI -->
+  <dialog id="ai-dialog">
+    <h3>Send to my AI</h3>
+    <p class="muted">AudioFlow copies the transcript with your instructions and opens your AI's website. Paste it there if it isn't already typed in. Free versions work. Nothing is sent by AudioFlow itself.</p>
+    <label>AI website <select id="ai-platform"></select></label>
+    <label id="ai-custom-wrap" class="hidden">Web address <input id="ai-custom" type="url" placeholder="https://" /></label>
+    <label>What should the AI do? <textarea id="ai-prompt" rows="5"></textarea></label>
+    <button id="ai-go" class="btn wide">Copy and open</button>
+    <form method="dialog"><button class="btn ghost wide">Close</button></form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="settings">
+    <h3>Settings</h3>
+    <label>Transcription quality
+      <select id="set-model">
+        <option value="tiny">Fast (smaller download, about 40 MB)</option>
+        <option value="base">Better (about 80 MB, slower)</option>
+      </select>
+    </label>
+    <label>Language of the lectures
+      <select id="set-lang"></select>
+    </label>
+    <label class="check"><input type="checkbox" id="set-auto" /> Transcribe automatically after recording</label>
+    <button id="download-model" class="btn ghost wide">Download transcription for offline use</button>
+    <div id="model-status" class="muted small-text"></div>
+    <div id="drive-settings" class="hidden">
+      <h4>Google Drive</h4>
+      <div id="drive-account" class="muted small-text"></div>
+      <button id="drive-connect" class="btn ghost wide">Connect Google Drive</button>
+    </div>
+    <h4>Storage</h4>
+    <div id="storage" class="muted small-text"></div>
+    <p class="muted small-text">AudioFlow is free and open source. <a href="../privacy.html" target="_blank">Privacy</a> · <a href="https://github.com/gursimarsingh3103-hash/AudioFlow" target="_blank">Source code</a> · <a href="vendor/LICENSES.txt" target="_blank">Licenses</a><br /><span id="version"></span></p>
+    <form method="dialog"><button class="btn wide">Done</button></form>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
