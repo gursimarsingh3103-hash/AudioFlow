@@ -44,7 +44,12 @@ jobs:
         run: npm test
 
       - name: Build installer
-        run: npm run dist:${{ matrix.target }}
+        shell: bash
+        run: |
+          # An empty signing secret would make the build look for a file named "" and fail,
+          # so only keep these when they are really set.
+          if [ -z "$CSC_LINK" ]; then unset CSC_LINK CSC_KEY_PASSWORD; fi
+          npm run dist:${{ matrix.target }}
         env:
           # Your Google "Desktop app" OAuth client, stored as repository secrets.
           # Without them the app still builds; only the Google Drive button is turned off.

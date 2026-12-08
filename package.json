@@ -11,9 +11,9 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "write-oauth": "node scripts/write-oauth-config.js",
-    "dist": "npm run write-oauth && electron-builder",
-    "dist:mac": "npm run write-oauth && electron-builder --mac",
-    "dist:win": "npm run write-oauth && electron-builder --win"
+    "dist": "npm run write-oauth && electron-builder --publish never",
+    "dist:mac": "npm run write-oauth && electron-builder --mac --publish never",
+    "dist:win": "npm run write-oauth && electron-builder --win --publish never"
   },
   "dependencies": {
     "ffmpeg-static": "5.3.0",
