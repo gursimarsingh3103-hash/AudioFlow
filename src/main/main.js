@@ -373,6 +373,7 @@ function createWindow() {
     minHeight: 600,
     title: 'AudioFlow',
     backgroundColor: '#f6f5f2',
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

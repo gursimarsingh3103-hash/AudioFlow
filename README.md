@@ -1,4 +1,6 @@
-# AudioFlow
+<p align="center"><img src="assets/logo.svg" width="128" alt="AudioFlow logo"></p>
+
+<h1 align="center">AudioFlow</h1>
 
 **Record your lectures, get a transcript with speaker labels, and keep everything on your computer or your Google Drive. Free, open source, and no API keys.**
 

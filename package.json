@@ -32,6 +32,7 @@
     "directories": { "output": "dist", "buildResources": "build" },
     "files": [
       "src/**/*",
+      "build/icon.png",
       "package.json",
       "!**/*.map"
     ],
