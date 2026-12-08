@@ -100,8 +100,12 @@ async function startRecording() {
     audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
   });
   loadMics(); // labels become visible after permission is granted
-  const r = await api.startRecording($('#recTitle').value.trim() || 'Lecture');
+  rec.starting = true;
+  resetCaptions();
+  const course = ['__new', ''].includes($('#courseSelect').value) ? '' : $('#courseSelect').value;
+  const r = await api.startRecording($('#recTitle').value.trim() || 'Lecture', course);
   rec.id = r.id;
+  rec.starting = false;
   rec.bookmarks = [];
   rec.elapsedBefore = 0;
   rec.paused = false;
@@ -116,6 +120,7 @@ async function startRecording() {
   rec.analyser.fftSize = 1024;
   rec.ctx.createMediaStreamSource(rec.stream).connect(rec.analyser);
   drawMeter();
+  if (settings.liveCaptions) startCaptionAudio();
   rec.tick = setInterval(() => ($('#timer').textContent = clock(elapsed()).padStart(7, '0:')), 250);
   $('#btnRecord').classList.add('recording');
   $('#btnRecord').setAttribute('aria-label', 'Stop recording');
@@ -123,6 +128,7 @@ async function startRecording() {
   $('#btnBookmark').disabled = false;
   $('#recTitle').disabled = true;
   $('#micSelect').disabled = true;
+  $('#courseSelect').disabled = true;
   $('#recHint').textContent = 'Recording. Press the button again to stop and save.';
   renderLiveBookmarks();
 }
@@ -137,6 +143,7 @@ async function stopRecording() {
   cancelAnimationFrame(rec.raf);
   clearInterval(rec.tick);
   rec.ctx.close();
+  stopCaptionAudio();
   $('#btnRecord').classList.remove('recording');
   $('#btnRecord').setAttribute('aria-label', 'Start recording');
   $('#btnPause').disabled = true;
@@ -144,6 +151,7 @@ async function stopRecording() {
   $('#btnBookmark').disabled = true;
   $('#recTitle').disabled = false;
   $('#micSelect').disabled = false;
+  $('#courseSelect').disabled = false;
   $('#recHint').textContent = 'Saving your MP3...';
   const bookmarks = rec.bookmarks;
   rec.id = null;
@@ -153,10 +161,141 @@ async function stopRecording() {
     $('#recTitle').value = '';
     $('#timer').textContent = '0:00:00';
     $('#liveBookmarks').innerHTML = '';
+    $('#captions').classList.add('hidden');
     selectedId = id;
     show('library');
   });
 }
+
+// ---------------- Live captions ----------------
+const cap = { lines: [], partial: '' };
+
+function resetCaptions() {
+  cap.lines = [];
+  cap.partial = '';
+  $('#captionsStatus').textContent = '';
+  $('#captionsText').innerHTML = '';
+  $('#captions').classList.toggle('hidden', !settings.liveCaptions);
+  if (settings.liveCaptions) $('#captionsStatus').textContent = 'Live captions appear here a few seconds after someone speaks.';
+}
+
+function renderCaptions() {
+  const box = $('#captions');
+  $('#captionsText').innerHTML = cap.lines.slice(-8).map((l) => `<span>${esc(l)}</span> `).join('') + (cap.partial ? `<span class="partial">${esc(cap.partial)}</span>` : '');
+  box.scrollTop = box.scrollHeight;
+}
+
+api.onCaptions((d) => {
+  if (!(rec.starting || d.id === rec.id)) return;
+  if (d.type === 'status') {
+    $('#captionsStatus').textContent = d.text;
+  } else if (d.type === 'final') {
+    $('#captionsStatus').textContent = '';
+    cap.lines.push(d.text);
+    cap.partial = '';
+    renderCaptions();
+  } else if (d.type === 'partial') {
+    if (d.text) $('#captionsStatus').textContent = '';
+    cap.partial = d.text;
+    renderCaptions();
+  }
+});
+
+// A second, 16 kHz copy of the microphone sound goes to the caption helper in small pieces.
+async function startCaptionAudio() {
+  try {
+    rec.capCtx = new AudioContext({ sampleRate: 16000 });
+    await rec.capCtx.audioWorklet.addModule('pcm-worklet.js');
+    const node = new AudioWorkletNode(rec.capCtx, 'pcm-capture');
+    const buf = new Float32Array(4000); // a quarter of a second
+    let n = 0;
+    node.port.onmessage = (e) => {
+      if (!rec.id || rec.paused) return;
+      const d = e.data;
+      let i = 0;
+      while (i < d.length) {
+        const take = Math.min(d.length - i, buf.length - n);
+        buf.set(d.subarray(i, i + take), n);
+        n += take;
+        i += take;
+        if (n === buf.length) {
+          api.sendPcm(rec.id, buf.slice().buffer);
+          n = 0;
+        }
+      }
+    };
+    const mute = rec.capCtx.createGain();
+    mute.gain.value = 0; // keeps the audio flowing without playing it through the speakers
+    rec.capCtx.createMediaStreamSource(rec.stream).connect(node);
+    node.connect(mute).connect(rec.capCtx.destination);
+  } catch (e) {
+    $('#captionsStatus').textContent = 'Live captions are not available on this computer. Your recording is not affected.';
+  }
+}
+
+function stopCaptionAudio() {
+  if (rec.capCtx) rec.capCtx.close().catch(() => {});
+  rec.capCtx = null;
+}
+
+// ---------------- Courses ----------------
+let courses = [];
+let courseFilter = '__all'; // '__all', '__none' or a course name
+
+async function refreshCourses() {
+  courses = await api.courses();
+  const keep = $('#courseSelect').value || settings.lastCourse || '';
+  $('#courseSelect').innerHTML = `<option value="">No course</option>${courses.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}<option value="__new">+ New course…</option>`;
+  $('#courseSelect').value = courses.includes(keep) ? keep : '';
+  if (courseFilter !== '__all' && courseFilter !== '__none' && !courses.includes(courseFilter)) courseFilter = '__all';
+  const count = (c) => all.filter((r) => (c === '__none' ? !r.course : r.course === c)).length;
+  $('#courseFilter').innerHTML = `<option value="__all">All lectures (${all.length})</option>${courses.map((c) => `<option value="${esc(c)}">${esc(c)} (${count(c)})</option>`).join('')}${count('__none') && courses.length ? `<option value="__none">No course (${count('__none')})</option>` : ''}`;
+  $('#courseFilter').value = courseFilter;
+  const isCourse = courseFilter !== '__all' && courseFilter !== '__none';
+  $('#btnCourseEdit').classList.toggle('hidden', !isCourse);
+  if (!isCourse) $('#courseEdit').classList.add('hidden');
+  $('#search').placeholder = isCourse ? `Search in ${courseFilter}` : 'Search titles, summaries and transcripts';
+}
+
+$('#courseSelect').addEventListener('change', (e) => {
+  const v = e.target.value;
+  $('#newCourseRow').classList.toggle('hidden', v !== '__new');
+  if (v === '__new') return $('#newCourseName').focus();
+  setSetting({ lastCourse: v });
+});
+async function addCourseFromRecord() {
+  const name = await api.addCourse($('#newCourseName').value);
+  $('#newCourseName').value = '';
+  $('#newCourseRow').classList.add('hidden');
+  settings = await api.setSettings({ lastCourse: name });
+  await refreshCourses();
+  $('#courseSelect').value = name;
+  toast(`Course "${name}" added. New recordings go into it.`);
+}
+$('#btnAddCourse').addEventListener('click', () => guard(addCourseFromRecord));
+$('#newCourseName').addEventListener('keydown', (e) => e.key === 'Enter' && guard(addCourseFromRecord));
+
+$('#courseFilter').addEventListener('change', (e) => {
+  courseFilter = e.target.value;
+  renderList();
+});
+$('#btnCourseEdit').addEventListener('click', () => {
+  $('#courseEdit').classList.toggle('hidden');
+  $('#courseRename').value = courseFilter;
+});
+$('#btnCourseRename').addEventListener('click', () => guard(async () => {
+  const to = $('#courseRename').value.trim();
+  await api.renameCourse(courseFilter, to);
+  courseFilter = to;
+  $('#courseEdit').classList.add('hidden');
+  renderList();
+}));
+$('#btnCourseRemove').addEventListener('click', () => guard(async () => {
+  if (!confirm(`Remove the course "${courseFilter}"? Its lectures are kept; they just won't be in a course any more.`)) return;
+  await api.removeCourse(courseFilter);
+  courseFilter = '__all';
+  renderList();
+}));
 
 $('#btnRecord').addEventListener('click', () => guard(() => (rec.id ? stopRecording() : startRecording())));
 $('#btnPause').addEventListener('click', () => {
@@ -200,6 +339,7 @@ function statusChip(r) {
   if (j && j.state === 'error') return '<span class="chip err">Problem</span>';
   const chips = [];
   if (r.transcript) chips.push('<span class="chip ok">Transcript</span>');
+  if (r.summary) chips.push('<span class="chip ok">Summary</span>');
   if (r.drive && r.drive.audioId) chips.push('<span class="chip ok">On Drive</span>');
   if (!r.hasLocalAudio && r.drive && r.drive.audioId) chips.push('<span class="chip">Drive only</span>');
   return chips.join('');
@@ -216,10 +356,18 @@ function highlight(text, q) {
   return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
 }
 
+function summaryText(r) {
+  return r.summary ? [r.summary.text || '', ...(r.summary.points || [])].join(' ') : '';
+}
+
 async function renderList() {
   all = await api.list();
+  await refreshCourses();
   const q = $('#search').value.trim();
-  const items = all.filter((r) => !q || r.title.toLowerCase().includes(q.toLowerCase()) || transcriptText(r).toLowerCase().includes(q.toLowerCase()) || (r.notes || '').toLowerCase().includes(q.toLowerCase()));
+  const ql = q.toLowerCase();
+  const inCourse = (r) => courseFilter === '__all' || (courseFilter === '__none' ? !r.course : r.course === courseFilter);
+  const matches = (r) => !q || [r.title, transcriptText(r), r.notes || '', r.aiNotes || '', summaryText(r)].some((t) => t.toLowerCase().includes(ql));
+  const items = all.filter((r) => inCourse(r) && matches(r));
   $('#libEmpty').classList.toggle('hidden', all.length > 0);
   $('#recList').innerHTML = items.map((r) => {
     let snip = '';
@@ -228,10 +376,12 @@ async function renderList() {
       const i = t.toLowerCase().indexOf(q.toLowerCase());
       if (i >= 0) snip = `<div class="snip">…${highlight(t.slice(Math.max(0, i - 40), i + q.length + 60), q)}…</div>`;
     }
+    const courseChip = r.course && courseFilter === '__all' ? `<span class="chip course">${esc(r.course)}</span>` : '';
     return `<li class="rec-item ${r.id === selectedId ? 'selected' : ''}" data-id="${r.id}">
       <div class="t">${highlight(r.title, q)}</div>
-      <div class="m">${new Date(r.createdAt).toLocaleDateString()} · ${clock(r.duration)} ${statusChip(r)}</div>${snip}</li>`;
+      <div class="m">${new Date(r.createdAt).toLocaleDateString()} · ${clock(r.duration)} ${courseChip}${statusChip(r)}</div>${snip}</li>`;
   }).join('');
+  if (all.length && !items.length) $('#recList').innerHTML = `<p class="empty">${q ? 'Nothing found.' : 'No lectures in this course yet.'}</p>`;
   document.querySelectorAll('.rec-item').forEach((li) => li.addEventListener('click', () => {
     selectedId = li.dataset.id;
     renderList();
@@ -276,6 +426,7 @@ function renderDetail() {
     <input class="detail-title" id="dTitle" value="${esc(r.title)}" />
     <div class="meta">
       <span>${new Date(r.createdAt).toLocaleString()}</span><span>${clock(r.duration)}</span>
+      <select id="dCourse" title="Course"><option value="">No course</option>${courses.map((c) => `<option value="${esc(c)}" ${c === r.course ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__new">+ New course…</option></select>
       ${r.transcript ? `<span>${r.transcript.speakerCount || 0} speaker(s)</span>` : ''}
       ${r.drive && r.drive.audioLink ? `<a data-link="${esc(r.drive.audioLink)}">MP3 on Drive</a>` : ''}
       ${r.drive && r.drive.docLink ? `<a data-link="${esc(r.drive.docLink)}">Transcript on Drive</a>` : ''}
@@ -296,6 +447,7 @@ function renderDetail() {
       <button class="btn small" id="tGo">Start</button>
     </div>
     <div class="tabs">
+      <button class="tab ${detailTab === 'summary' ? 'active' : ''}" data-tab="summary">Summary</button>
       <button class="tab ${detailTab === 'transcript' ? 'active' : ''}" data-tab="transcript">Transcript</button>
       <button class="tab ${detailTab === 'bookmarks' ? 'active' : ''}" data-tab="bookmarks">Bookmarks (${(r.bookmarks || []).length})</button>
       <button class="tab ${detailTab === 'notes' ? 'active' : ''}" data-tab="notes">Notes</button>
@@ -317,6 +469,20 @@ function renderDetail() {
         : turns.map((t) => `<div class="turn" data-start="${t.start}" data-end="${t.end}">
             <div class="who">${t.speaker ? `<button class="s${((t.speaker - 1) % 8) + 1}" data-speaker="${t.speaker}" title="Click to rename">${esc(speakerLabel(r, t.speaker))}</button>` : ''}<span class="time" data-seek="${t.start}">${clock(t.start)}</span></div>
             <p>${highlight(t.text, q)}</p></div>`).join('');
+  } else if (detailTab === 'summary') {
+    const s = r.summary;
+    const summarizing = busy && j && j.kind === 'summary';
+    body.innerHTML = `<div class="summary-box">${
+      s
+        ? `${s.text ? `<h3>Summary</h3><p>${highlight(s.text, q)}</p>` : ''}${(s.points || []).length ? `<h3>Key points</h3><ul>${s.points.map((p) => `<li>${highlight(p, q)}</li>`).join('')}</ul>` : ''}
+           <p class="hint">Made on this computer by a free AI model. It can make mistakes, so check important details in the transcript.</p>
+           <p><button class="btn ghost small" id="sMake" ${busy ? 'disabled' : ''}>Make again</button></p>`
+        : `<p class="empty">${summarizing ? 'Working on the summary…' : r.transcript ? 'Get a short summary and the key points of this lecture. It is made on this computer, for free.' : 'Transcribe this recording first, then you can make a summary.'}</p>
+           ${r.transcript && !summarizing ? `<p style="text-align:center"><button class="btn" id="sMake" ${busy ? 'disabled' : ''}>Make summary</button></p><p class="hint" id="sNote"></p>` : ''}`
+    }</div>`;
+    if ($('#sNote')) api.summaryModelReady().then((ready) => {
+      if (!ready && $('#sNote')) $('#sNote').textContent = 'The first time, AudioFlow downloads a free AI model (about 1.1 GB). After that it works offline.';
+    });
   } else if (detailTab === 'bookmarks') {
     const bms = r.bookmarks || [];
     body.innerHTML = bms.length
@@ -413,6 +579,32 @@ function wireDetail(r) {
   }
 
   $('#aTranscribe').addEventListener('click', () => $('#transcribeForm').classList.toggle('hidden'));
+  if ($('#sMake')) $('#sMake').addEventListener('click', () => guard(async () => {
+    await api.summarize(r.id);
+    toast('Making the summary. You can keep using AudioFlow meanwhile.');
+  }));
+  $('#dCourse').addEventListener('change', (e) => guard(async () => {
+    const sel = e.target;
+    if (sel.value !== '__new') {
+      await save({ course: sel.value });
+      return renderList();
+    }
+    const input = document.createElement('input');
+    input.placeholder = 'New course name';
+    input.maxLength = 60;
+    sel.replaceWith(input);
+    input.focus();
+    let done = false;
+    const finish = () => guard(async () => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim() ? await api.addCourse(input.value) : r.course || '';
+      await save({ course: name });
+      renderList();
+    });
+    input.addEventListener('blur', finish);
+    input.addEventListener('keydown', (ev) => ev.key === 'Enter' && input.blur());
+  }));
   $('#tGo').addEventListener('click', () => guard(async () => {
     await api.transcribe(r.id, { language: $('#tLang').value, numSpeakers: Number($('#tSpk').value) });
     detailTab = 'transcript';
@@ -438,6 +630,8 @@ function wireDetail(r) {
     openMenu(button, items);
   }));
   $('#aExport').addEventListener('click', (e) => openMenu(e.currentTarget, [
+    ['PDF (.pdf)', async () => (await api.exportAs(r.id, 'pdf')) && toast('Exported.')],
+    ['Word (.docx)', async () => (await api.exportAs(r.id, 'docx')) && toast('Exported.')],
     ['Text file (.txt)', async () => (await api.exportAs(r.id, 'txt')) && toast('Exported.')],
     ['Markdown (.md)', async () => (await api.exportAs(r.id, 'md')) && toast('Exported.')],
     ['Subtitles (.srt)', async () => (await api.exportAs(r.id, 'srt')) && toast('Exported.')],
@@ -523,6 +717,11 @@ async function renderSettings() {
   $('#diarize').checked = settings.diarize;
   $('#autoTranscribe').checked = settings.autoTranscribe;
   $('#uploadTranscript').checked = settings.uploadTranscript;
+  $('#liveCaptions').checked = settings.liveCaptions;
+  $('#autoSummarize').checked = settings.autoSummarize;
+  $('#checkUpdates').checked = settings.checkUpdates;
+  $('#versionText').textContent = `AudioFlow ${await api.version()}`;
+  api.summaryModelReady().then((ready) => ready && ($('#summaryModelNote').textContent = 'The free summary model is downloaded and works offline. No account or key needed.'));
   $('#bitrate').value = settings.bitrate;
   const platforms = await api.aiPlatforms();
   $('#aiPlatform').innerHTML = Object.entries(platforms).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('');
@@ -545,7 +744,7 @@ $('#btnChooseDir').addEventListener('click', () => guard(async () => {
   $('#libDir').textContent = settings.libraryDir;
 }));
 for (const id of ['modelSize', 'language', 'bitrate']) $(`#${id}`).addEventListener('change', (e) => setSetting({ [id]: e.target.value }));
-for (const id of ['diarize', 'autoTranscribe', 'uploadTranscript']) $(`#${id}`).addEventListener('change', (e) => setSetting({ [id]: e.target.checked }));
+for (const id of ['diarize', 'autoTranscribe', 'uploadTranscript', 'liveCaptions', 'autoSummarize', 'checkUpdates']) $(`#${id}`).addEventListener('change', (e) => setSetting({ [id]: e.target.checked }));
 $('#aiPlatform').addEventListener('change', (e) => {
   $('#aiCustomWrap').classList.toggle('hidden', e.target.value !== 'custom');
   setSetting({ aiPlatform: e.target.value });
@@ -567,9 +766,53 @@ $('#btnDrive').addEventListener('click', () => guard(async () => {
   refreshDrive();
 }));
 
+// ---------------- Updates ----------------
+function showUpdate(info) {
+  const box = $('#updateBox');
+  box.innerHTML = `<b>AudioFlow ${esc(info.latest)} is available</b>
+    <span>You have ${esc(info.current)}.</span>
+    <button class="btn small" id="btnInstallUpdate">Download and install</button>
+    <a href="${esc(info.page)}" target="_blank" rel="noreferrer">What's new</a>`;
+  box.classList.remove('hidden');
+  $('#btnInstallUpdate').addEventListener('click', () => guard(async () => {
+    if (rec.id) return toast('Stop the recording first, then update.');
+    const mac = api.platform === 'darwin';
+    const ok = confirm(
+      `AudioFlow will download version ${info.latest}${info.asset && info.asset.size ? ` (${Math.round(info.asset.size / 1e6)} MB)` : ''}, open the installer and close itself.\n\n` +
+        (mac ? 'In the window that opens, drag AudioFlow into Applications and choose "Replace". Then open AudioFlow again.' : 'Follow the installer, then AudioFlow opens again.') +
+        '\n\nYour recordings and settings are kept.'
+    );
+    if (!ok) return;
+    $('#btnInstallUpdate').disabled = true;
+    $('#btnInstallUpdate').textContent = 'Downloading…';
+    const res = await api.installUpdate();
+    if (res.opened === 'page') toast('Opened the download page in your browser.');
+  }).finally(() => {
+    const b = $('#btnInstallUpdate');
+    if (b && b.textContent.startsWith('Downloading')) {
+      b.disabled = false;
+      b.textContent = 'Download and install';
+    }
+  }));
+}
+api.onUpdate(showUpdate);
+api.onUpdateProgress(({ percent }) => {
+  const b = $('#btnInstallUpdate');
+  if (b) b.textContent = percent != null ? `Downloading… ${percent}%` : 'Downloading…';
+});
+$('#btnCheckUpdate').addEventListener('click', () => guard(async () => {
+  const info = await api.checkUpdate();
+  if (info && info.available) {
+    showUpdate(info);
+    toast(`AudioFlow ${info.latest} is available. See the box on the left.`);
+  } else toast('You have the latest version.');
+}));
+
 // ---------------- Start ----------------
 (async () => {
   settings = await api.getSettings();
   loadMics();
   refreshDrive();
+  all = await api.list();
+  refreshCourses();
 })();

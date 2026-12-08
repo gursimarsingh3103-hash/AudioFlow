@@ -28,7 +28,7 @@ class Library {
   }
 
   // Creates a new, empty recording folder and returns its record.
-  create(title) {
+  create(title, course = '') {
     const id = crypto.randomUUID();
     const base = safeName(`${dateStamp()} ${title || 'Lecture'}`);
     let folder = path.join(this.dir(), base);
@@ -37,6 +37,7 @@ class Library {
     const rec = {
       id,
       title: title || 'Lecture',
+      course: course || '',
       createdAt: new Date().toISOString(),
       folder: path.basename(folder),
       audioFile: `${path.basename(folder)}.mp3`,

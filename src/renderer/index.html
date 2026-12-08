@@ -15,6 +15,7 @@
       <button class="nav" data-view="library">Library</button>
       <button class="nav" data-view="settings">Settings</button>
     </nav>
+    <div class="update-box hidden" id="updateBox"></div>
     <div class="sidebar-foot" id="driveBadge">Google Drive: not connected</div>
   </aside>
 
@@ -23,6 +24,15 @@
     <section class="view" id="view-record">
       <div class="record-card">
         <input id="recTitle" class="title-input" placeholder="Lecture title, e.g. Biology week 3" maxlength="80" />
+        <div class="mic-row">
+          <label for="courseSelect">Course</label>
+          <select id="courseSelect"></select>
+        </div>
+        <div class="mic-row hidden" id="newCourseRow">
+          <label for="newCourseName">New course</label>
+          <input id="newCourseName" placeholder="e.g. Biology 101" maxlength="60" />
+          <button class="btn small" id="btnAddCourse">Add</button>
+        </div>
         <div class="mic-row">
           <label for="micSelect">Microphone</label>
           <select id="micSelect"></select>
@@ -35,6 +45,10 @@
           <button id="btnBookmark" class="btn ghost" disabled title="Shortcut: B">Bookmark</button>
         </div>
         <p class="hint" id="recHint">Press the red button to start. While recording, press <kbd>B</kbd> to bookmark an important moment.</p>
+        <div class="captions hidden" id="captions" aria-live="polite">
+          <div class="captions-status" id="captionsStatus"></div>
+          <div class="captions-text" id="captionsText"></div>
+        </div>
         <ul class="bookmarks-live" id="liveBookmarks"></ul>
       </div>
       <div class="import-row">
@@ -47,7 +61,16 @@
     <section class="view hidden" id="view-library">
       <div class="lib-layout">
         <div class="lib-list">
-          <input id="search" class="search" type="search" placeholder="Search titles and transcripts" />
+          <div class="course-filter">
+            <select id="courseFilter" aria-label="Course"></select>
+            <button class="btn ghost small hidden" id="btnCourseEdit" title="Rename or remove this course">Edit</button>
+          </div>
+          <div class="course-edit hidden" id="courseEdit">
+            <input id="courseRename" maxlength="60" />
+            <button class="btn small" id="btnCourseRename">Rename</button>
+            <button class="btn ghost small" id="btnCourseRemove">Remove course</button>
+          </div>
+          <input id="search" class="search" type="search" placeholder="Search titles, summaries and transcripts" />
           <ul id="recList"></ul>
           <p class="empty hidden" id="libEmpty">No recordings yet. Go to Record to make your first one.</p>
         </div>
@@ -85,7 +108,12 @@
         <label class="check"><input type="checkbox" id="diarize" /> Label speakers (Speaker 1, Speaker 2...)</label>
         <label class="check"><input type="checkbox" id="autoTranscribe" /> Transcribe automatically after recording</label>
         <label class="check"><input type="checkbox" id="uploadTranscript" /> Also save the transcript to Google Drive as a Google Doc</label>
-        <small>The first transcription downloads the free speech models once (100 to 700 MB depending on accuracy).</small>
+        <label class="check"><input type="checkbox" id="liveCaptions" /> Show live captions while recording</label>
+        <small>The first transcription downloads the free speech models once (100 to 700 MB depending on accuracy). Live captions use the Tiny or Base model so they keep up.</small>
+
+        <h2>Summaries (free, on this computer)</h2>
+        <label class="check"><input type="checkbox" id="autoSummarize" /> Make a summary and key points automatically after transcribing</label>
+        <small id="summaryModelNote">The first summary downloads a free AI model once (about 1.1 GB). After that it works offline. No account or key needed.</small>
 
         <h2>Recording</h2>
         <label class="field"><span>MP3 quality</span>
@@ -102,6 +130,11 @@
         <label class="field hidden" id="aiCustomWrap"><span>Link to open</span><input id="aiCustomUrl" placeholder="https://..." /></label>
         <label class="field"><span>Instructions sent with the transcript</span><textarea id="aiPrompt" rows="4"></textarea></label>
         <small>"Send to my AI" copies these instructions and the transcript, then opens your AI. Just paste (Ctrl+V or Cmd+V). No keys needed.</small>
+
+        <h2>Updates</h2>
+        <div class="row"><span id="versionText">AudioFlow</span><button class="btn ghost" id="btnCheckUpdate">Check for updates</button></div>
+        <label class="check"><input type="checkbox" id="checkUpdates" /> Tell me when a new version is available</label>
+        <small>AudioFlow only asks GitHub which version is newest. Nothing about you or your recordings is sent.</small>
       </div>
     </section>
   </main>

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
 
   startRecording: call('rec:start'),
   sendChunk: (id, buf) => ipcRenderer.send('rec:chunk', id, buf),
+  sendPcm: (id, buf) => ipcRenderer.send('rec:pcm', id, buf),
   stopRecording: call('rec:stop'),
   importAudio: call('rec:import'),
 
@@ -24,6 +25,20 @@ contextBridge.exposeInMainWorld('api', {
   transcribe: call('lib:transcribe'),
   upload: call('lib:upload'),
   exportAs: call('lib:export'),
+  summarize: call('lib:summarize'),
+  summaryModelReady: call('lib:summaryModelReady'),
+
+  courses: call('courses:list'),
+  addCourse: call('courses:add'),
+  renameCourse: call('courses:rename'),
+  removeCourse: call('courses:remove'),
+
+  version: call('app:version'),
+  checkUpdate: call('update:check'),
+  installUpdate: call('update:install'),
+  onUpdate: (fn) => ipcRenderer.on('update:available', (_e, d) => fn(d)),
+  onUpdateProgress: (fn) => ipcRenderer.on('update:progress', (_e, d) => fn(d)),
+  onCaptions: (fn) => ipcRenderer.on('captions', (_e, d) => fn(d)),
 
   aiPlatforms: call('ai:platforms'),
   sendToAi: call('ai:send'),

@@ -8,9 +8,13 @@
 - 📝 **Transcribe** on your own computer with Whisper. Works offline after the first setup, in 20+ languages
 - 👥 **Speaker labels**: "Speaker 1", "Speaker 2"... every time the speaker changes. Click a name to rename it ("Professor")
 - ☁️ **Save where you want**: this computer, your Google Drive, or both. Just click "Sign in with Google"
+- 🧠 **Free summaries**: a short summary and the key points of each lecture, made by a small AI model that runs **on your computer** (no account, no key, works offline)
+- 💬 **Live captions** while you record, so you can follow along as the lecturer speaks
+- 📚 **Courses**: group lectures by course ("Biology 101") and search inside one course
 - 🤖 **Make study notes with your AI**: one click copies the transcript and opens ChatGPT, Claude, Gemini, Copilot, Perplexity or NotebookLM (free versions work). No key needed
 - 🔎 **Search** all your lectures, click any line to jump to that moment in the audio
-- 📤 **Export** as text, Markdown, or subtitles (.srt). Import existing audio or video files too
+- 📤 **Export** as **PDF** or **Word**, with speaker names, summary and key points, or as text, Markdown, or subtitles (.srt). Import existing audio or video files too
+- 🔔 **Updates**: AudioFlow tells you when a new version is out and installs it with one click
 
 Works on **macOS** (Apple Silicon and Intel) and **Windows 10/11**.
 
@@ -57,11 +61,14 @@ Tip: right-click AudioFlow in the Dock → **Options → Keep in Dock**.
 1. Click **Record**, type a title, and press the red button. Press **B** to bookmark important moments. Press the button again to stop.
 2. The MP3 is saved, and the transcript appears in **Library** a few minutes later. The very first time, AudioFlow downloads its free speech models once (about 250 MB). After that it works without internet.
 3. In **Settings**, choose where to save (this computer, Google Drive, or both), the language, and the transcription accuracy.
-4. To make study notes, open a lecture and click **Send to my AI**, then paste (Cmd+V on Mac, Ctrl+V on Windows) into the AI that opens.
+4. Pick a **Course** on the Record page (or "+ New course…") so lectures stay organised. In Library, choose a course at the top to see and search only its lectures.
+5. Open a lecture's **Summary** tab and click **Make summary**. The first time, AudioFlow downloads a free AI model once (about 1.1 GB); after that it works offline.
+6. To make longer study notes, click **Send to my AI**, then paste (Cmd+V on Mac, Ctrl+V on Windows) into the AI that opens.
+7. **Export → PDF or Word** to print or share a lecture with speaker names.
 
 ### Updating and uninstalling
 
-- **Update:** download the newest file from Releases and install it the same way. Your recordings and settings are kept.
+- **Update:** when a new version is out, a box appears at the bottom left. Click **Download and install**. (On a Mac, drag AudioFlow into Applications and choose **Replace**.) You can also check in **Settings → Updates**, or download the newest file from Releases yourself. Your recordings and settings are kept.
 - **Uninstall on Mac:** drag AudioFlow from Applications to the Bin. **On Windows:** Settings → Apps → AudioFlow → Uninstall.
 - Your recordings stay in **Documents/AudioFlow** either way.
 
@@ -69,7 +76,9 @@ Tip: right-click AudioFlow in the Dock → **Options → Keep in Dock**.
 
 - Audio and transcripts are processed **only on your computer**.
 - With Google Drive, the app can only see the files it created itself (in an "AudioFlow" folder). It cannot read the rest of your Drive.
+- Summaries and live captions are made **on your computer** too. No online AI service is ever used.
 - "Send to my AI" just copies text and opens a website. The app never sends your transcript anywhere by itself.
+- The update check only asks GitHub which version is newest. Nothing about you or your recordings is sent.
 
 ## For developers
 
@@ -99,13 +108,11 @@ Installers for both systems are built automatically by GitHub Actions. See [docs
 
 ### Ideas for the future (pull requests welcome!)
 
-- Fully offline AI summaries with a small local model (for example through [Ollama](https://ollama.com)), as an optional download
-- Live captions while recording
 - Record computer audio too (for online classes on Zoom/Teams/Meet)
 - Auto-sync a folder of recordings to Drive, with retry when offline
 - Flashcards and quizzes from bookmarks
 - Slide/photo capture during a lecture, linked to the timestamp
-- Courses/folders and tags to organise lectures
+- Tags, and flashcards made from the summary
 - Dark mode, more interface languages
 
 ## License

@@ -126,9 +126,17 @@ async function ensureModels(modelsDir, size, onProgress = () => {}) {
     const step = report('Downloading voice fingerprint model');
     await firstThatWorks('voice fingerprint model', EMBEDDING_URLS.map((u) => () => downloadFile(u, p.embedding, step)));
   }
+  await ensureWhisper(modelsDir, size, onProgress);
+  if (!modelsReady(modelsDir, size)) throw new Error('Model download finished but some files are missing.');
+  return p;
+}
+
+// Only the speech-to-text part (used for live captions, which don't need speaker detection).
+async function ensureWhisper(modelsDir, size, onProgress = () => {}) {
+  const p = modelPaths(modelsDir, size);
   const whisperFiles = [p.encoder, p.decoder, p.tokens];
   if (!whisperFiles.every((f) => fs.existsSync(f))) {
-    const step = report(`Downloading speech-to-text model (${size})`);
+    const step = (done, total) => onProgress({ step: `Downloading speech-to-text model (${size})`, percent: total ? Math.round((done / total) * 100) : null });
     const wanted = new Set(whisperFiles.map((f) => path.basename(f)));
     await firstThatWorks('speech-to-text model', [
       () => downloadAndExtract(WHISPER_MODELS[size].archive, (name) => (wanted.has(name) ? path.join(p.whisperDir, name) : null), step),
@@ -139,8 +147,50 @@ async function ensureModels(modelsDir, size, onProgress = () => {}) {
       },
     ]);
   }
-  if (!modelsReady(modelsDir, size)) throw new Error('Model download finished but some files are missing.');
   return p;
 }
 
-module.exports = { WHISPER_MODELS, modelPaths, modelsReady, ensureModels };
+// Voice activity detection: tells live captions when someone starts and stops talking (about 2 MB).
+const VAD_URL = `${BASE}/asr-models/silero_vad.onnx`;
+async function ensureVad(modelsDir, onProgress = () => {}) {
+  const dest = path.join(modelsDir, 'silero_vad.onnx');
+  if (!fs.existsSync(dest)) {
+    await firstThatWorks('voice detection model', [
+      () => downloadFile(VAD_URL, dest, (d, t) => onProgress({ step: 'Downloading voice detection model', percent: t ? Math.round((d / t) * 100) : null })),
+    ]);
+  }
+  return dest;
+}
+
+// The free summary model: Qwen2.5 1.5B Instruct (Apache 2.0 licence), about 1.1 GB, downloaded once.
+// It runs fully on this computer. Two download sources, like the speech models.
+const SUMMARY_MODEL = {
+  file: 'qwen2.5-1.5b-instruct-q4_k_m.gguf',
+  label: 'Qwen2.5 1.5B (about 1.1 GB, downloaded once)',
+  urls: [
+    'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
+    'https://www.modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/qwen2.5-1.5b-instruct-q4_k_m.gguf',
+  ],
+  minBytes: 900 * 1024 * 1024,
+};
+const summaryModelPath = (modelsDir) => path.join(modelsDir, 'summary', SUMMARY_MODEL.file);
+const summaryModelReady = (modelsDir) => fs.existsSync(summaryModelPath(modelsDir));
+
+async function ensureSummaryModel(modelsDir, onProgress = () => {}) {
+  const dest = summaryModelPath(modelsDir);
+  if (fs.existsSync(dest)) return dest;
+  const step = (d, t) => onProgress({ step: 'Downloading the free summary model (one time, about 1.1 GB)', percent: t ? Math.round((d / t) * 100) : null });
+  await firstThatWorks('summary model', SUMMARY_MODEL.urls.map((u) => async () => {
+    await downloadFile(u, dest, step);
+    if (fs.statSync(dest).size < SUMMARY_MODEL.minBytes) {
+      fs.rmSync(dest, { force: true });
+      throw new Error('the downloaded file was incomplete');
+    }
+  }));
+  return dest;
+}
+
+module.exports = {
+  WHISPER_MODELS, modelPaths, modelsReady, ensureModels, ensureWhisper, ensureVad,
+  SUMMARY_MODEL, summaryModelPath, summaryModelReady, ensureSummaryModel,
+};

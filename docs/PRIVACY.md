@@ -10,6 +10,8 @@ AudioFlow is a free, open-source desktop app. It has no servers and collects no 
 
 **AI notes.** "Send to my AI" copies the transcript to your clipboard and opens the AI website you picked. The app sends nothing by itself; what you paste there is covered by that website's own privacy policy.
 
-**Downloads.** On first use the app downloads open-source speech models from GitHub. No personal data is sent.
+**Downloads.** On first use the app downloads open-source speech models from GitHub, and (only if you ask for a summary) a free summary model from Hugging Face or ModelScope. These models run on your computer. No personal data is sent.
+
+**Update check.** The app asks GitHub which AudioFlow version is newest (you can turn this off in Settings). Nothing about you or your recordings is sent.
 
 **Contact.** Open an issue on the project's GitHub page.

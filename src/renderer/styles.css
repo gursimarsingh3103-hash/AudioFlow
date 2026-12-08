@@ -134,3 +134,29 @@ textarea { resize: vertical; line-height: 1.5; }
 .ai-notice ol { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; }
 
 .brand-logo { width: 26px; height: 26px; }
+
+/* Courses */
+.mic-row input { border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.course-filter { display: flex; gap: 6px; margin-bottom: 8px; }
+.course-filter select { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-weight: 600; }
+.course-edit { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; background: #f1f0ec; padding: 8px; border-radius: 8px; }
+.course-edit input { flex: 1; min-width: 120px; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.chip.course { background: #efe9fb; color: #6d28d9; }
+.meta select { border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; background: var(--panel); color: var(--muted); }
+
+/* Live captions */
+.captions { width: 100%; background: #111827; color: #f9fafb; border-radius: 12px; padding: 12px 16px; min-height: 64px; max-height: 180px; overflow: auto; font-size: 16px; line-height: 1.5; }
+.captions-status { color: #9ca3af; font-size: 13px; }
+.captions-status:empty { display: none; }
+.captions-text .partial { color: #9ca3af; }
+
+/* Summary */
+.summary-box p { line-height: 1.6; margin: 0 0 12px; }
+.summary-box ul { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; }
+.summary-box h3 { font-size: 14px; margin: 14px 0 6px; }
+.summary-box .hint { text-align: left; }
+
+/* Update banner */
+.update-box { margin-top: auto; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px; font-size: 12px; display: flex; flex-direction: column; gap: 8px; }
+.update-box + .sidebar-foot { margin-top: 8px; }
+.update-box b { font-size: 13px; }

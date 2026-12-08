@@ -11,6 +11,7 @@ const { Drive } = require('./drive');
 const models = require('./models');
 const exporters = require('./exporters');
 const { migrateFromOldName } = require('./migrate');
+const updates = require('./updates');
 
 // ffmpeg ships inside the app. In an installed app it lives outside the .asar archive.
 const ffmpegPath = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
@@ -36,6 +37,10 @@ const DEFAULTS = {
   bitrate: '96k',
   uploadTranscript: true,
   inputDeviceId: '',
+  liveCaptions: true,
+  autoSummarize: false,
+  checkUpdates: true,
+  courses: [], // course names the user created (recordings store their course name)
   aiPlatform: 'chatgpt',
   aiCustomUrl: '',
   aiPrompt:
@@ -154,6 +159,27 @@ async function finishSaving(id) {
   }
 }
 
+// Runs a helper script in a background process, reports its progress, and ends it when finished.
+function runWorker(file, name, message, onProgress) {
+  return new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(path.join(__dirname, file), [], { serviceName: name });
+    let finished = false;
+    const finish = (fn, value) => {
+      if (finished) return;
+      finished = true;
+      fn(value);
+      child.kill();
+    };
+    child.on('message', (m) => {
+      if (m.type === 'progress') onProgress(m);
+      if (m.type === 'done') finish(resolve, m.result);
+      if (m.type === 'error') finish(reject, new Error(m.message));
+    });
+    child.on('exit', (code) => finish(reject, new Error(`${name} stopped unexpectedly (code ${code}).`)));
+    child.postMessage(message);
+  });
+}
+
 // ---------- Transcription queue (one at a time) ----------
 const queue = [];
 let busy = false;
@@ -173,27 +199,24 @@ async function pump() {
     if (!rec.hasLocalAudio) throw new Error('The audio is not on this computer, so it cannot be transcribed.');
     const size = settings.modelSize;
     const paths = await models.ensureModels(modelsDir(), size, (p) => jobUpdate(id, { state: 'working', ...p }));
-    const result = await new Promise((resolve, reject) => {
-      const child = utilityProcess.fork(path.join(__dirname, 'transcribe-worker.js'), [], { serviceName: 'Transcriber' });
-      child.on('message', (m) => {
-        if (m.type === 'progress') jobUpdate(id, { state: 'working', step: m.step, percent: m.percent });
-        if (m.type === 'done') resolve(m.result);
-        if (m.type === 'error') reject(new Error(m.message));
-      });
-      child.on('exit', (code) => reject(new Error(`Transcriber stopped unexpectedly (code ${code}).`)));
-      child.postMessage({
+    const result = await runWorker(
+      'transcribe-worker.js',
+      'Transcriber',
+      {
         file: library.audioPath(rec),
         ffmpegPath,
         models: paths,
         language: opts.language ?? settings.language,
         numSpeakers: Number(opts.numSpeakers) || 0,
         diarize: opts.diarize ?? settings.diarize,
-      });
-    }).finally(() => {});
+      },
+      (m) => jobUpdate(id, { state: 'working', step: m.step, percent: m.percent })
+    );
     library.update(id, { transcript: { ...result, model: size, createdAt: new Date().toISOString() }, duration: result.duration || rec.duration });
     fs.writeFileSync(path.join(library.folderOf(rec), 'transcript.txt'), exporters.toText(library.get(id)));
     jobUpdate(id, { state: 'idle', step: 'Transcript ready' });
-    await finishSaving(id);
+    if (settings.autoSummarize && result.segments.length) enqueueSummary(id, true);
+    else await finishSaving(id);
   } catch (e) {
     jobUpdate(id, { state: 'error', step: e.message });
   } finally {
@@ -201,6 +224,86 @@ async function pump() {
     send('library:changed');
     pump();
   }
+}
+
+// ---------- Free on-device summaries (one at a time) ----------
+const summaryQueue = [];
+let summarizing = false;
+
+// `thenSave`: upload to Drive afterwards (used when the summary is made right after transcribing).
+function enqueueSummary(id, thenSave = false) {
+  if (!summaryQueue.some((q) => q.id === id)) summaryQueue.push({ id, thenSave });
+  jobUpdate(id, { state: 'queued', kind: 'summary', step: 'Waiting to summarise' });
+  pumpSummaries();
+}
+
+async function pumpSummaries() {
+  if (summarizing || !summaryQueue.length) return;
+  summarizing = true;
+  const { id, thenSave } = summaryQueue.shift();
+  try {
+    const rec = library.get(id);
+    if (!rec.transcript || !rec.transcript.segments.length) throw new Error('Transcribe this recording first.');
+    const modelPath = await models.ensureSummaryModel(modelsDir(), (p) => jobUpdate(id, { state: 'working', kind: 'summary', ...p }));
+    const text = exporters.turns(rec).map((t) => (t.speaker ? `${exporters.speakerName(rec, t.speaker)}: ` : '') + t.text).join('\n');
+    const result = await runWorker('summarize-worker.js', 'Summary', { modelPath, text, title: rec.title }, (m) =>
+      jobUpdate(id, { state: 'working', kind: 'summary', step: m.step, percent: m.percent })
+    );
+    if (!result.text && !result.points.length) throw new Error('The summary came out empty. Try again.');
+    const updated = library.update(id, { summary: { ...result, model: models.SUMMARY_MODEL.file, createdAt: new Date().toISOString() } });
+    fs.writeFileSync(path.join(library.folderOf(updated), 'transcript.txt'), exporters.toText(updated));
+    jobUpdate(id, { state: 'idle', step: 'Summary ready' });
+  } catch (e) {
+    jobUpdate(id, { state: 'error', step: `Summary: ${e.message}` });
+  } finally {
+    summarizing = false;
+    send('library:changed');
+    // Upload (if the user saves to Drive) after the summary, so the Drive copy includes it.
+    if (thenSave) await finishSaving(id);
+    pumpSummaries();
+  }
+}
+
+// ---------- Live captions ----------
+// While recording, the window also sends 16 kHz audio here; a helper turns it into captions.
+const captions = new Map(); // recording id -> { child, ready }
+
+async function startCaptions(id) {
+  const size = ['tiny', 'base'].includes(settings.modelSize) ? settings.modelSize : 'base';
+  const say = (data) => send('captions', { id, ...data });
+  const entry = { child: null, ready: false, stopped: false };
+  captions.set(id, entry);
+  try {
+    if (!fs.existsSync(models.modelPaths(modelsDir(), size).encoder)) {
+      say({ type: 'status', text: 'Getting live captions ready (one-time download)…' });
+    }
+    const paths = await models.ensureWhisper(modelsDir(), size, (p) =>
+      say({ type: 'status', text: `Getting live captions ready: downloading${p.percent != null ? ` ${p.percent}%` : '…'}` })
+    );
+    const vadModel = await models.ensureVad(modelsDir());
+    if (entry.stopped) return;
+    const child = utilityProcess.fork(path.join(__dirname, 'captions-worker.js'), [], { serviceName: 'Live captions' });
+    entry.child = child;
+    child.on('message', (m) => {
+      if (m.type === 'ready') {
+        entry.ready = true;
+        say({ type: 'status', text: '' });
+      } else if (m.type === 'error') say({ type: 'status', text: `Live captions paused: ${m.message}` });
+      else say(m);
+    });
+    child.on('exit', () => captions.get(id) === entry && captions.delete(id));
+    child.postMessage({ type: 'start', models: paths, vadModel, language: settings.language });
+  } catch (e) {
+    say({ type: 'status', text: `Live captions are not available right now (${e.message}). Your recording is not affected.` });
+  }
+}
+
+function stopCaptions(id) {
+  const entry = captions.get(id);
+  if (!entry) return;
+  entry.stopped = true;
+  if (entry.child) entry.child.kill();
+  captions.delete(id);
 }
 
 // ---------- Recording ----------
@@ -211,6 +314,7 @@ const live = new Map(); // id -> { tmp, fd }
 async function finishRecording(id, { bookmarks = [] } = {}) {
   const l = live.get(id);
   if (!l) throw new Error('No recording in progress');
+  stopCaptions(id);
   fs.closeSync(l.fd);
   live.delete(id);
   const rec = library.get(id);
@@ -241,11 +345,16 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('rec:start', (_e, title) => {
-    const rec = library.create(title);
+  ipcMain.handle('rec:start', (_e, title, course) => {
+    const rec = library.create(title, course);
     const tmp = path.join(os.tmpdir(), `audioflow-${rec.id}.webm`);
     live.set(rec.id, { tmp, fd: fs.openSync(tmp, 'w') });
+    if (settings.liveCaptions) startCaptions(rec.id);
     return rec;
+  });
+  ipcMain.on('rec:pcm', (_e, id, data) => {
+    const c = captions.get(id);
+    if (c && c.ready && c.child) c.child.postMessage({ type: 'pcm', samples: data });
   });
   ipcMain.on('rec:chunk', (_e, id, data) => {
     const l = live.get(id);
@@ -275,7 +384,7 @@ function registerIpc() {
   ipcMain.handle('lib:list', () => library.list());
   ipcMain.handle('lib:get', (_e, id) => library.get(id));
   ipcMain.handle('lib:update', (_e, id, changes) => {
-    const allowed = ['title', 'notes', 'speakerNames', 'bookmarks', 'aiNotes'];
+    const allowed = ['title', 'notes', 'speakerNames', 'bookmarks', 'aiNotes', 'course', 'summary'];
     const clean = Object.fromEntries(Object.entries(changes).filter(([k]) => allowed.includes(k)));
     const rec = library.update(id, clean);
     if (rec.transcript) fs.writeFileSync(path.join(library.folderOf(rec), 'transcript.txt'), exporters.toText(rec));
@@ -295,15 +404,68 @@ function registerIpc() {
   });
   ipcMain.handle('lib:transcribe', (_e, id, opts) => enqueueTranscription(id, opts));
   ipcMain.handle('lib:upload', (_e, id) => uploadToDrive(id));
+  ipcMain.handle('lib:summarize', (_e, id) => enqueueSummary(id));
+  ipcMain.handle('lib:summaryModelReady', () => models.summaryModelReady(modelsDir()));
   ipcMain.handle('lib:export', async (_e, id, format) => {
     const rec = library.get(id);
-    const ext = { txt: 'txt', md: 'md', srt: 'srt' }[format];
-    const body = { txt: exporters.toText, md: exporters.toMarkdown, srt: exporters.toSrt }[format](rec);
-    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), `${rec.folder}.${ext}`) });
+    const makers = {
+      txt: () => exporters.toText(rec),
+      md: () => exporters.toMarkdown(rec),
+      srt: () => exporters.toSrt(rec),
+      pdf: () => htmlToPdf(exporters.toHtml(rec)),
+      docx: () => exporters.toDocx(rec),
+    };
+    if (!makers[format]) throw new Error('Unknown export format');
+    const names = { txt: 'Text', md: 'Markdown', srt: 'Subtitles', pdf: 'PDF', docx: 'Word document' };
+    const r = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(app.getPath('documents'), `${rec.folder}.${format}`),
+      filters: [{ name: names[format], extensions: [format] }],
+    });
     if (r.canceled || !r.filePath) return false;
-    fs.writeFileSync(r.filePath, body);
+    fs.writeFileSync(r.filePath, await makers[format]());
     return true;
   });
+
+  // Courses: a simple way to group lectures (e.g. "Biology 101").
+  ipcMain.handle('courses:list', () => courseList());
+  ipcMain.handle('courses:add', (_e, name) => {
+    const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!clean) throw new Error('Type a course name first.');
+    if (!courseList().some((c) => c.toLowerCase() === clean.toLowerCase())) saveSettings({ courses: [...(settings.courses || []), clean] });
+    return clean;
+  });
+  ipcMain.handle('courses:rename', (_e, from, to) => {
+    const clean = String(to || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!clean) throw new Error('Type a course name first.');
+    for (const r of library.list()) if (r.course === from) library.update(r.id, { course: clean });
+    saveSettings({ courses: [...new Set((settings.courses || []).map((c) => (c === from ? clean : c)))] });
+    return courseList();
+  });
+  ipcMain.handle('courses:remove', (_e, name) => {
+    // Recordings are kept; they just no longer belong to a course.
+    for (const r of library.list()) if (r.course === name) library.update(r.id, { course: '' });
+    saveSettings({ courses: (settings.courses || []).filter((c) => c !== name) });
+    return courseList();
+  });
+
+  // Updates from GitHub.
+  ipcMain.handle('update:check', () => checkUpdates(true));
+  ipcMain.handle('update:install', async () => {
+    const info = lastUpdate || (await checkUpdates(true));
+    if (!info || !info.available) throw new Error('You already have the latest version.');
+    if (!info.asset) {
+      shell.openExternal(info.page);
+      return { opened: 'page' };
+    }
+    const file = await updates.downloadInstaller(info.asset, path.join(app.getPath('downloads')), (percent) =>
+      send('update:progress', { percent })
+    );
+    await shell.openPath(file);
+    // Close AudioFlow so the new version can replace it.
+    setTimeout(() => app.quit(), 1500);
+    return { opened: 'installer', file };
+  });
+  ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('lib:exportText', (_e, id) => exporters.toText(library.get(id)));
 
   ipcMain.handle('ai:platforms', () => Object.fromEntries(Object.entries(AI_PLATFORMS).map(([k, v]) => [k, v.label])));
@@ -334,6 +496,42 @@ function registerIpc() {
   ipcMain.handle('drive:status', () => drive.status());
   ipcMain.handle('drive:signIn', () => drive.signIn());
   ipcMain.handle('drive:signOut', () => drive.signOut());
+}
+
+function courseList() {
+  const names = new Set(settings.courses || []);
+  for (const r of library.list()) if (r.course) names.add(r.course);
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+// Makes a PDF from a page, in a hidden window that cannot run scripts or load anything.
+async function htmlToPdf(html) {
+  const tmp = path.join(os.tmpdir(), `audioflow-export-${Date.now()}.html`);
+  fs.writeFileSync(tmp, html);
+  const pdfWin = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true } });
+  try {
+    await pdfWin.loadFile(tmp);
+    return await pdfWin.webContents.printToPDF({
+      pageSize: 'A4',
+      printBackground: true,
+      margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
+    });
+  } finally {
+    pdfWin.destroy();
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+let lastUpdate = null;
+async function checkUpdates(manual = false) {
+  try {
+    lastUpdate = await updates.checkForUpdate(app.getVersion());
+    if (lastUpdate.available) send('update:available', lastUpdate);
+    return lastUpdate;
+  } catch (e) {
+    if (manual) throw e;
+    return null; // offline etc.: try again later, quietly
+  }
 }
 
 // Plays local MP3s in the window, with seeking support.
@@ -404,10 +602,15 @@ app.whenReady().then(() => {
   registerMediaProtocol();
   registerIpc();
   createWindow();
+  if (settings.checkUpdates && app.isPackaged) {
+    setTimeout(() => checkUpdates(false), 8000);
+    setInterval(() => settings.checkUpdates && checkUpdates(false), 6 * 60 * 60 * 1000);
+  }
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });
 
 app.on('before-quit', () => {
+  for (const id of [...captions.keys()]) stopCaptions(id);
   for (const [, l] of live) {
     try {
       fs.closeSync(l.fd);
