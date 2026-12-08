@@ -101,7 +101,7 @@ function jobUpdate(id, data) {
 // ---------- Saving to Drive ----------
 async function uploadToDrive(id) {
   let rec = library.get(id);
-  if (!drive.status().signedIn) throw new Error('Sign in to Google Drive in Settings first.');
+  if (!drive.status().signedIn) throw new Error('Sign in with Google in Settings first');
   jobUpdate(id, { state: 'working', step: 'Uploading to Google Drive' });
   const driveInfo = { ...rec.drive };
   if (rec.hasLocalAudio && !driveInfo.audioId) {
@@ -130,13 +130,19 @@ async function uploadToDrive(id) {
 // If the user picked "Google Drive only", the local MP3 is removed once it is safely uploaded.
 async function finishSaving(id) {
   if (settings.saveTo === 'device') return;
+  // Not signed in to Google (or Drive isn't set up in this build): just keep it on this computer.
+  // This is not an error, so the recording is not flagged.
+  if (!drive.status().signedIn) {
+    jobUpdate(id, { state: 'idle', step: 'Saved on this computer' });
+    return;
+  }
   try {
     const rec = await uploadToDrive(id);
     if (settings.saveTo === 'drive' && rec.drive.audioId && rec.hasLocalAudio) {
       fs.rmSync(library.audioPath(rec), { force: true });
     }
   } catch (e) {
-    jobUpdate(id, { state: 'error', step: `Drive upload failed: ${e.message}. The recording is still saved on this computer.` });
+    jobUpdate(id, { state: 'error', step: `Drive upload failed: ${e.message.replace(/\.$/, '')}. The recording is still saved on this computer.` });
   }
 }
 

@@ -425,6 +425,12 @@ function wireDetail(r) {
     ['Subtitles (.srt)', async () => (await api.exportAs(r.id, 'srt')) && toast('Exported.')],
   ]));
   $('#aDrive').addEventListener('click', () => guard(async () => {
+    const d = await api.driveStatus();
+    if (!d.configured) return toast('Google Drive is not set up in this version of AudioFlow yet. Your recordings are safe on this computer.', 7000);
+    if (!d.signedIn) {
+      toast('First sign in with Google here, then press "Save to Google Drive" again.', 7000);
+      return show('settings');
+    }
     await api.upload(r.id);
     toast('Saved to Google Drive.');
     renderList();
@@ -512,7 +518,8 @@ async function renderSettings() {
 const setSetting = (changes) => guard(async () => (settings = await api.setSettings(changes)));
 document.querySelectorAll('input[name=saveTo]').forEach((r) => r.addEventListener('change', async () => {
   const s = await api.driveStatus();
-  if (r.value !== 'device' && !s.signedIn) toast('Remember to sign in with Google below, or recordings will stay on this computer.', 6000);
+  if (r.value !== 'device' && !s.configured) toast('Google Drive is not set up in this version yet, so recordings will be saved on this computer for now.', 7000);
+  else if (r.value !== 'device' && !s.signedIn) toast('Remember to sign in with Google below, or recordings will stay on this computer.', 6000);
   setSetting({ saveTo: r.value });
 }));
 $('#btnChooseDir').addEventListener('click', () => guard(async () => {
