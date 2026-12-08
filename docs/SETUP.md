@@ -23,10 +23,10 @@ This is everything **you, the developer**, set up once. People who download the 
 1. In Antigravity, open the **Terminal** menu → **New Terminal**.
 2. Download the code (only the first time):
    ```bash
-   git clone https://github.com/gursimarsingh3103-hash/audioflow.git
+   git clone https://github.com/gursimarsingh3103-hash/AudioFlow.git
    ```
    (If the repository is private, Antigravity/Git will ask you to sign in to GitHub.)
-3. **File → Open Folder…** and pick the `audioflow` folder.
+3. **File → Open Folder…** and pick the `AudioFlow` folder.
 4. In the terminal, install the app's building blocks (takes 1–3 minutes):
    ```bash
    npm install

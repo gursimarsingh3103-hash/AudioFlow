@@ -12,27 +12,61 @@
 
 Works on **macOS** (Apple Silicon and Intel) and **Windows 10/11**.
 
-## Download
+## Install AudioFlow
 
-Go to the [**Releases**](../../releases) page and download:
+### Step 1: Download the right file
 
-| Your computer | File |
+Open the [**latest release**](https://github.com/gursimarsingh3103-hash/AudioFlow/releases/latest) and, under **Assets**, click the file for your computer:
+
+| Your computer | File to download |
 |---|---|
-| Mac with Apple chip (M1 and newer) | `AudioFlow-…-mac-arm64.dmg` |
-| Mac with Intel chip | `AudioFlow-…-mac-x64.dmg` |
-| Windows | `AudioFlow-…-windows-setup.exe` |
+| Mac with an Apple chip (M1, M2, M3, M4…) | `AudioFlow-…-mac-arm64.dmg` |
+| Mac with an Intel chip | `AudioFlow-…-mac-x64.dmg` |
+| Windows 10 or 11 | `AudioFlow-…-windows-setup.exe` |
 
-**First time opening it**
+Not sure which Mac you have? Click the Apple menu  → **About This Mac**. If "Chip" says **Apple M…**, pick arm64. If it says "Processor … Intel", pick x64.
 
-- **Mac:** open the .dmg and drag the app to Applications. Because the app isn't signed by Apple yet, the first time **right-click the app → Open → Open**. If macOS says the app "is damaged", open Terminal and run `xattr -cr "/Applications/AudioFlow.app"`, then open it again.
-- **Windows:** if you see "Windows protected your PC", click **More info → Run anyway**.
+### Step 2 (Mac): Install
 
-The first transcription downloads the free speech models once (about 250 MB for the default "Base" accuracy). After that everything works without internet, except Google Drive.
+1. Double-click the downloaded `.dmg` file.
+2. In the window that opens, drag the **AudioFlow** icon onto the **Applications** folder.
+3. Open **Applications** in Finder and double-click **AudioFlow**.
+4. The first time, macOS may say it can't check the app for malware (AudioFlow is free and isn't paid-signed by Apple yet). To allow it:
+   - Click **Done** (not "Move to Bin").
+   - Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to "AudioFlow was blocked". Enter your password, then click **Open Anyway** again.
+   - On older macOS versions you can instead **right-click AudioFlow → Open → Open**.
+5. If macOS says the app **"is damaged and can't be opened"**, open the **Terminal** app, paste this line and press Enter, then open AudioFlow again:
+   ```
+   xattr -cr /Applications/AudioFlow.app
+   ```
+6. When you record for the first time, click **Allow** so AudioFlow can use the microphone. (If you clicked "Don't Allow": System Settings → Privacy & Security → Microphone → turn on AudioFlow.)
+
+Tip: right-click AudioFlow in the Dock → **Options → Keep in Dock**.
+
+### Step 2 (Windows): Install
+
+1. Double-click the downloaded `AudioFlow-…-windows-setup.exe`.
+2. If a blue box says **"Windows protected your PC"**, click **More info → Run anyway** (this appears because the app isn't paid-signed yet).
+3. Follow the installer: **Next → Install → Finish**. AudioFlow opens and gets a Start menu and desktop shortcut.
+4. When you record for the first time, allow microphone access if Windows asks. (Settings → Privacy & security → Microphone → turn on "Let desktop apps access your microphone".)
+
+### Step 3: Start using it
+
+1. Click **Record**, type a title, and press the red button. Press **B** to bookmark important moments. Press the button again to stop.
+2. The MP3 is saved, and the transcript appears in **Library** a few minutes later. The very first time, AudioFlow downloads its free speech models once (about 250 MB). After that it works without internet.
+3. In **Settings**, choose where to save (this computer, Google Drive, or both), the language, and the transcription accuracy.
+4. To make study notes, open a lecture and click **Send to my AI**, then paste (Cmd+V on Mac, Ctrl+V on Windows) into the AI that opens.
+
+### Updating and uninstalling
+
+- **Update:** download the newest file from Releases and install it the same way. Your recordings and settings are kept.
+- **Uninstall on Mac:** drag AudioFlow from Applications to the Bin. **On Windows:** Settings → Apps → AudioFlow → Uninstall.
+- Your recordings stay in **Documents/AudioFlow** either way.
 
 ## Privacy
 
 - Audio and transcripts are processed **only on your computer**.
-- With Google Drive, the app can only see the files it created itself (in a "AudioFlow" folder). It cannot read the rest of your Drive.
+- With Google Drive, the app can only see the files it created itself (in an "AudioFlow" folder). It cannot read the rest of your Drive.
 - "Send to my AI" just copies text and opens a website. The app never sends your transcript anywhere by itself.
 
 ## For developers
@@ -40,8 +74,8 @@ The first transcription downloads the free speech models once (about 250 MB for 
 You need [Node.js 22](https://nodejs.org) and Git.
 
 ```bash
-git clone https://github.com/gursimarsingh3103-hash/audioflow.git
-cd audioflow
+git clone https://github.com/gursimarsingh3103-hash/AudioFlow.git
+cd AudioFlow
 npm install
 npm start          # opens the app
 npm test           # runs the tests

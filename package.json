@@ -6,7 +6,7 @@
   "main": "src/main/main.js",
   "license": "MIT",
   "author": "AudioFlow contributors",
-  "homepage": "https://github.com/gursimarsingh3103-hash/audioflow",
+  "homepage": "https://github.com/gursimarsingh3103-hash/AudioFlow",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
