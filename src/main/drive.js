@@ -19,18 +19,25 @@ function loadClientConfig() {
   }
 }
 
-const tokenFile = () => path.join(app.getPath('userData'), 'google-token.bin');
+// Where the Google sign-in is remembered.
+// On Mac we do NOT use the Keychain: for an app that isn't signed with a paid Apple certificate,
+// macOS asks for your password every time the app updates. Instead the file is readable only by
+// your own user account. On Windows and Linux the system's encryption is used (no prompts).
+const useKeychain = () => process.platform !== 'darwin' && safeStorage.isEncryptionAvailable();
+const tokenFile = () => path.join(app.getPath('userData'), useKeychain() ? 'google-token.bin' : 'google-token.json');
 
 function saveTokens(tokens) {
   const json = JSON.stringify(tokens);
-  const data = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(json) : Buffer.from(json);
-  fs.writeFileSync(tokenFile(), data);
+  const data = useKeychain() ? safeStorage.encryptString(json) : Buffer.from(json);
+  fs.writeFileSync(tokenFile(), data, { mode: 0o600 });
 }
 
 function loadTokens() {
+  // An old Keychain-encrypted sign-in on Mac would trigger the password prompt: drop it (just sign in again).
+  if (process.platform === 'darwin') fs.rmSync(path.join(app.getPath('userData'), 'google-token.bin'), { force: true });
   try {
     const data = fs.readFileSync(tokenFile());
-    const json = safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(data) : data.toString();
+    const json = useKeychain() ? safeStorage.decryptString(data) : data.toString();
     return JSON.parse(json);
   } catch {
     return null;

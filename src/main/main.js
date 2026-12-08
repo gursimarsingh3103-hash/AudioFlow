@@ -15,6 +15,11 @@ const { migrateFromOldName } = require('./migrate');
 // ffmpeg ships inside the app. In an installed app it lives outside the .asar archive.
 const ffmpegPath = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
 
+// On Mac, Chromium normally opens the Keychain at start-up (to encrypt browser cookies AudioFlow
+// doesn't use). For an app without a paid Apple signature that shows a password prompt after
+// every update, so we tell it not to use the Keychain.
+if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'lr-media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
 ]);
