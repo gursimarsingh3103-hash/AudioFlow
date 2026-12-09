@@ -182,6 +182,9 @@ function clipToSpeech(start, end, regions) {
 // Whisper sometimes repeats itself on noise ("b-b-b-b..."). Collapse long repeats.
 function cleanText(t) {
   return (t || '')
+    // Whisper labels sounds instead of words: "(upbeat music)", "[speaking in foreign language]".
+    .replace(/[([][^)\]]{0,60}[)\]]/g, ' ')
+    .replace(/[♪*]+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/(.{1,30}?)(?:[\s,.-]*\1){4,}/gu, '$1')
     .trim();
