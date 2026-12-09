@@ -73,10 +73,11 @@ function loadSettings() {
   if (!settings.libraryDir) settings.libraryDir = path.join(app.getPath('documents'), 'AudioFlow');
   // 0.3: move people from the small Whisper models (often inaccurate) to Parakeet for English,
   // and stop "detect automatically" from switching languages in the middle of a lecture.
-  if (!settings.settingsVersion || settings.settingsVersion < 3) {
+  if (!settings.settingsVersion || settings.settingsVersion < 4) {
     if (settings.language === '') settings.language = 'en';
-    if (['tiny', 'base'].includes(settings.modelSize) && settings.language === 'en') settings.modelSize = 'parakeet';
-    saveSettings({ settingsVersion: 3 });
+    // English: Parakeet is more accurate than every Whisper size, so use it for everyone.
+    if (settings.language === 'en') settings.modelSize = 'parakeet';
+    saveSettings({ settingsVersion: 4 });
   }
 }
 
@@ -293,8 +294,9 @@ const captions = new Map(); // recording id -> { child, ready }
 
 async function startCaptions(id) {
   // Captions must keep up with the speaker: Parakeet is fast enough; for Whisper use Tiny or Base.
-  const best = speechModelFor();
-  const size = ['parakeet', 'tiny', 'base'].includes(best) ? best : 'base';
+  // English captions always use Parakeet (accurate and fast). Other languages: Whisper Base keeps up live.
+  const lang = settings.language;
+  const size = !lang || lang === 'en' ? 'parakeet' : ['tiny', 'base'].includes(settings.modelSize) ? settings.modelSize : 'base';
   const say = (data) => send('captions', { id, ...data });
   const entry = { child: null, ready: false, stopped: false };
   captions.set(id, entry);
@@ -312,7 +314,7 @@ async function startCaptions(id) {
     child.on('message', (m) => {
       if (m.type === 'ready') {
         entry.ready = true;
-        say({ type: 'status', text: '' });
+        say({ type: 'status', text: size === 'parakeet' ? 'Live captions on (English). Words appear a moment after each sentence.' : `Live captions on (Whisper ${size}).` });
       } else if (m.type === 'error') say({ type: 'status', text: `Live captions paused: ${m.message}` });
       else say(m);
     });

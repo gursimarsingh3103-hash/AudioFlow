@@ -154,7 +154,7 @@ async function startRecording() {
   }
   const deviceId = $('#micSelect').value;
   rec.mic = await navigator.mediaDevices.getUserMedia({
-    audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+    audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
   });
   loadMics(); // labels become visible after permission is granted
 
