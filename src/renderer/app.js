@@ -198,8 +198,10 @@ async function startRecording() {
   rec.paused = false;
   rec.startedAt = performance.now();
   rec.media = new MediaRecorder(recordStream, rec.display ? { mimeType, videoBitsPerSecond: 1500000, audioBitsPerSecond: 128000 } : { mimeType, audioBitsPerSecond: 128000 });
+  // Each recording sends its audio to its own file (never to whichever recording is "current").
+  const myId = rec.id;
   rec.media.ondataavailable = async (e) => {
-    if (e.data && e.data.size) api.sendChunk(rec.id, await e.data.arrayBuffer());
+    if (e.data && e.data.size) api.sendChunk(myId, await e.data.arrayBuffer());
   };
   rec.media.start(1000);
   drawMeter();
@@ -383,7 +385,19 @@ $('#btnCourseRemove').addEventListener('click', () => guard(async () => {
   renderList();
 }));
 
-$('#btnRecord').addEventListener('click', () => guard(() => (rec.id ? stopRecording() : startRecording())));
+// Ignore extra clicks while a recording is starting or stopping, so one click = one recording.
+let recBusy = false;
+$('#btnRecord').addEventListener('click', async () => {
+  if (recBusy) return;
+  recBusy = true;
+  $('#btnRecord').disabled = true;
+  try {
+    await guard(() => (rec.id ? stopRecording() : startRecording()));
+  } finally {
+    recBusy = false;
+    $('#btnRecord').disabled = false;
+  }
+});
 $('#btnPause').addEventListener('click', () => {
   if (!rec.media) return;
   if (rec.paused) {
