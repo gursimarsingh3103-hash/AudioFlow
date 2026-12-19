@@ -518,7 +518,10 @@ function registerIpc() {
   // Updates from GitHub.
   ipcMain.handle('update:check', () => checkUpdates(true));
   ipcMain.handle('update:install', async () => {
-    const info = lastUpdate || (await checkUpdates(true));
+    let info = lastUpdate || (await checkUpdates(true));
+    // Right after a release is published, GitHub takes about 10 minutes to attach the installers.
+    // If the app checked during that time, look again now instead of only opening the web page.
+    if (info && info.available && !info.asset) info = (await checkUpdates(true)) || info;
     if (!info || !info.available) throw new Error('You already have the latest version.');
     if (!info.asset) {
       shell.openExternal(info.page);
