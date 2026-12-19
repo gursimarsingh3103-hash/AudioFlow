@@ -3,7 +3,7 @@
 This is an Electron desktop app (macOS + Windows) written in plain JavaScript, no build step.
 
 - `src/main/main.js`: main process. Settings, recording save (webm -> MP3 with bundled ffmpeg), transcription queue, Google Drive, "Send to my AI".
-- `src/main/transcriber.js`: local transcription. sherpa-onnx (Whisper + pyannote speaker diarization). Runs in `transcribe-worker.js` (an Electron utilityProcess) so the UI never freezes.
+- `src/main/transcriber.js`: local transcription. sherpa-onnx (Parakeet for English, Whisper for other languages, pyannote speaker diarization). Against "random words": skips empty stretches (TEN VAD on a volume-boosted copy, loose settings because strict ones lose noisy speech), drops chatter 15 dB quieter than the lecturer, and drops sentences Parakeet scores as guesses (`ys_log_probs`). Bigger models (Whisper Turbo) made random words worse: they transcribe background students. Runs in `transcribe-worker.js` (an Electron utilityProcess) so the UI never freezes.
 - `src/main/models.js`: downloads free models from the sherpa-onnx GitHub releases on first use.
 - `src/main/summarizer.js` + `summarize-worker.js`: free on-device summaries with node-llama-cpp and a small GGUF model (Qwen2.5 1.5B, downloaded on first use by models.js). Long lectures: key points per part, then one summary.
 - `src/main/captions-worker.js`: live captions while recording (silero VAD + Whisper tiny/base). The window sends 16 kHz audio through `pcm-worklet.js` -> `api.sendPcm`.

@@ -8,9 +8,14 @@ const SAMPLE_RATE = 16000;
 const MAX_CHUNK = 28; // Whisper works on at most 30 seconds at a time
 const MIN_CHUNK = 18;
 
-function decodeAudio(ffmpegPath, file) {
+// Makes quiet speech louder and evens out the volume (a lecturer walking away from the mic, or a big
+// room). It also cuts the low rumble of air conditioning and traffic. Used only for transcribing:
+// the saved MP3 is never changed.
+const CLEAN_UP_FILTER = 'highpass=f=80,dynaudnorm=f=250:g=15:p=0.9:m=20:s=12';
+
+function decodeAudio(ffmpegPath, file, filter) {
   return new Promise((resolve, reject) => {
-    const args = ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'f32le', '-ac', '1', '-ar', String(SAMPLE_RATE), 'pipe:1'];
+    const args = ['-hide_banner', '-loglevel', 'error', '-i', file, ...(filter ? ['-af', filter] : []), '-f', 'f32le', '-ac', '1', '-ar', String(SAMPLE_RATE), 'pipe:1'];
     const proc = spawn(ffmpegPath, args, { windowsHide: true });
     const chunks = [];
     let err = '';
@@ -102,15 +107,13 @@ function makeRecognizer(sherpa, models, language, numThreads) {
 
 // Finds where people are actually talking, so silence and background noise are never sent to the
 // speech model (that is where it "invents" words). Returns [[start, end], ...] in seconds.
-function speechRegions(sherpa, vadModel, samples, maxGap = 0.8, threshold = 0.4) {
-  const window = 512;
+// `kind` 'ten' = TEN VAD (better at telling speech from noise), 'silero' = Silero VAD.
+function speechRegions(sherpa, vadModel, samples, opts = {}) {
+  const { kind = 'silero', threshold = 0.4, maxGap = 0.8, pad = 0.3 } = typeof opts === 'number' ? { maxGap: opts } : opts;
+  const window = kind === 'ten' ? 256 : 512;
+  const model = { model: vadModel, threshold, minSilenceDuration: 0.4, minSpeechDuration: 0.25, maxSpeechDuration: 60, windowSize: window };
   const vad = new sherpa.Vad(
-    {
-      sileroVad: { model: vadModel, threshold, minSilenceDuration: 0.4, minSpeechDuration: 0.2, maxSpeechDuration: 60, windowSize: window },
-      sampleRate: SAMPLE_RATE,
-      numThreads: 1,
-      debug: false,
-    },
+    { ...(kind === 'ten' ? { tenVad: model } : { sileroVad: model }), sampleRate: SAMPLE_RATE, numThreads: 1, debug: false },
     120
   );
   const out = [];
@@ -121,8 +124,8 @@ function speechRegions(sherpa, vadModel, samples, maxGap = 0.8, threshold = 0.4)
       const end = start + seg.samples.length / SAMPLE_RATE;
       vad.pop();
       // Keep a little air around each piece so the first and last words are not cut.
-      const a = Math.max(0, start - 0.25);
-      const b = end + 0.25;
+      const a = Math.max(0, start - pad);
+      const b = end + pad;
       const last = out[out.length - 1];
       if (last && a - last[1] <= maxGap) last[1] = Math.max(last[1], b);
       else out.push([a, b]);
@@ -136,6 +139,42 @@ function speechRegions(sherpa, vadModel, samples, maxGap = 0.8, threshold = 0.4)
   take();
   const total = samples.length / SAMPLE_RATE;
   return out.map(([a, b]) => [a, Math.min(b, total)]);
+}
+
+// How loud a stretch of the ORIGINAL recording is, in decibels. Uses the louder half of it, so the
+// short pauses between words don't drag the number down.
+function loudness(samples, start, end) {
+  const frame = Math.floor(0.05 * SAMPLE_RATE);
+  const from = Math.floor(start * SAMPLE_RATE);
+  const to = Math.min(samples.length, Math.floor(end * SAMPLE_RATE));
+  const energies = [];
+  for (let i = from; i + frame <= to; i += frame) {
+    let e = 0;
+    for (let j = i; j < i + frame; j++) e += samples[j] * samples[j];
+    energies.push(e / frame);
+  }
+  if (!energies.length) return -120;
+  energies.sort((x, y) => y - x);
+  const top = energies.slice(0, Math.max(1, Math.ceil(energies.length / 2)));
+  return 10 * Math.log10(top.reduce((x, y) => x + y, 0) / top.length + 1e-12);
+}
+
+// Students chatting at the back are speech too, but much quieter than the lecturer. Drops any piece
+// that is far quieter (dropDb decibels) than the typical loudness of the recording's speech.
+function dropFaintRegions(samples, regions, dropDb = 15) {
+  if (!regions || regions.length < 3) return regions;
+  const measured = regions.map(([a, b]) => ({ a, b, db: loudness(samples, a, b), len: b - a }));
+  // Typical level = the loudness that half of all speech time is above (a duration-weighted median).
+  const sorted = [...measured].sort((x, y) => y.db - x.db);
+  const total = sorted.reduce((t, r) => t + r.len, 0);
+  let acc = 0;
+  let typical = sorted[0].db;
+  for (const r of sorted) {
+    acc += r.len;
+    typical = r.db;
+    if (acc >= total / 2) break;
+  }
+  return measured.filter((r) => r.db >= typical - dropDb).map((r) => [r.a, r.b]);
 }
 
 // Listens to up to 30 seconds of speech and returns a language code such as 'en' or 'hi' ('' if unsure).
@@ -190,6 +229,36 @@ function cleanText(t) {
     .trim();
 }
 
+// Parakeet tells us how sure it is about every piece of every word. When it can't really hear
+// (mumbling, a voice far away, noise) it still guesses, and those guesses are the "random words".
+// Splits the result into sentences and drops the ones it was clearly guessing.
+// Returns the text that is left. Falls back to the plain text if the model gives no scores.
+function dropUnsureSentences(result, minScore = -0.3) {
+  const tokens = result && result.tokens;
+  const probs = result && result.ys_log_probs;
+  const times = (result && result.timestamps) || [];
+  if (!tokens || !probs || tokens.length !== probs.length || !tokens.length) return (result && result.text) || '';
+  const sentences = [];
+  let cur = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    const pause = i > 0 && times[i] - times[i - 1] > 1.0;
+    if (!cur || (pause && /^\s/.test(t))) sentences.push((cur = { text: '', scores: [] }));
+    cur.text += t;
+    if (/[\p{L}\p{N}]/u.test(t)) cur.scores.push(probs[i]);
+    if (/[.?!]\s*$/.test(t)) cur = null;
+  }
+  return sentences
+    .filter((s) => {
+      if (!s.scores.length) return false;
+      const avg = s.scores.reduce((a, b) => a + b, 0) / s.scores.length;
+      return avg >= minScore;
+    })
+    .map((s) => s.text.trim())
+    .join(' ')
+    .trim();
+}
+
 /**
  * @param {object} opts
  * @param {string} opts.file          path to the MP3
@@ -206,8 +275,45 @@ async function transcribe(opts) {
   const threads = Math.max(1, Math.min(4, require('os').cpus().length - 1));
 
   progress({ step: 'Reading audio', percent: null });
-  const samples = await decodeAudio(opts.ffmpegPath, opts.file);
+  // Two copies: the original, and a boosted copy where a quiet lecturer is as loud as a loud one.
+  // The speech detector listens to the boosted copy, so faint speech isn't mistaken for silence.
+  const raw = await decodeAudio(opts.ffmpegPath, opts.file);
+  let boosted = raw;
+  if (opts.cleanUp !== false) {
+    try {
+      boosted = await decodeAudio(opts.ffmpegPath, opts.file, CLEAN_UP_FILTER);
+      if (Math.abs(boosted.length - raw.length) > SAMPLE_RATE) boosted = raw; // should never happen, but stay safe
+    } catch {
+      boosted = raw;
+    }
+  }
+  // Parakeet evens out the volume by itself (tests showed the boosted copy doesn't help it), so it
+  // gets the original. Whisper invents words in quiet audio, so it gets the boosted copy.
+  const samples = opts.models.kind === 'parakeet' ? raw : boosted;
   const duration = samples.length / SAMPLE_RATE;
+
+  // Find the parts where someone is actually talking. Long silences and room noise are skipped, and
+  // so is quiet chatter far from the mic: that is where the AI used to "invent" random words.
+  const fs = require('fs');
+  let regions = null;
+  const vadModel = opts.models.tenVad && fs.existsSync(opts.models.tenVad) ? opts.models.tenVad : opts.models.vad;
+  if (opts.skipSilence !== false && vadModel && fs.existsSync(vadModel) && duration > 1) {
+    progress({ step: 'Finding the speech', percent: null });
+    try {
+      const kind = vadModel === opts.models.tenVad ? 'ten' : 'silero';
+      // Settings chosen to only skip parts that are clearly empty: on noisy lecture audio, a stricter
+      // detector starts throwing away real speech.
+      const found = speechRegions(sherpa, vadModel, boosted, { kind, threshold: kind === 'ten' ? 0.3 : 0.1, maxGap: 2, pad: 0.6 });
+      const kept = opts.dropFaint === false ? found : dropFaintRegions(raw, found);
+      const speechTime = kept.reduce((t, [a, b]) => t + (b - a), 0);
+      // Safety net: a lecture is mostly talking. If the detector found speech in less than a quarter
+      // of it, it probably failed on this recording, so listen to everything rather than lose words.
+      if (speechTime >= duration * 0.25) regions = kept;
+    } catch {
+      regions = null;
+    }
+  }
+  boosted = null; // a long lecture takes a lot of memory: let the spare copy go
 
   let turns;
   if (opts.diarize !== false && duration > 1) {
@@ -225,16 +331,6 @@ async function transcribe(opts) {
     turns = [{ start: 0, end: duration, speaker: 0 }];
   }
   const speakerCount = opts.diarize === false ? 0 : renumberSpeakers(turns);
-
-  // Whisper "invents" words in long silences. Speaker detection already skips silence; without it,
-  // a voice detector finds the speech. Parakeet doesn't invent words, so it hears everything
-  // (voice detectors can miss quiet or noisy speech).
-  let regions = null;
-  const needVad = opts.models.kind !== 'parakeet' && opts.diarize === false;
-  if (needVad && opts.models.vad && require('fs').existsSync(opts.models.vad)) {
-    progress({ step: 'Finding the speech', percent: null });
-    regions = speechRegions(sherpa, opts.models.vad, samples, 0.8, 0.2);
-  }
 
   // Whisper with "detect automatically": decide the language ONCE for the whole lecture.
   // Otherwise each 30-second piece guesses again and some come out in the wrong language.
@@ -263,7 +359,8 @@ async function transcribe(opts) {
     const to = Math.min(samples.length, Math.ceil(p.end * SAMPLE_RATE));
     stream.acceptWaveform({ sampleRate: SAMPLE_RATE, samples: samples.subarray(from, to) });
     recognizer.decode(stream);
-    const text = cleanText(recognizer.getResult(stream).text);
+    const result = recognizer.getResult(stream);
+    const text = cleanText(opts.dropUnsure === false ? result.text : dropUnsureSentences(result));
     if (text) segments.push({ start: round(p.start), end: round(p.end), speaker: p.speaker, text });
   }
   progress({ step: 'Done', percent: 100 });
@@ -274,4 +371,4 @@ function round(x) {
   return Math.round(x * 100) / 100;
 }
 
-module.exports = { transcribe, makeRecognizer, speechRegions, clipToSpeech, cleanText, decodeAudio, mergeTurns, renumberSpeakers, splitRange, SAMPLE_RATE };
+module.exports = { transcribe, makeRecognizer, speechRegions, clipToSpeech, cleanText, dropFaintRegions, dropUnsureSentences, loudness, CLEAN_UP_FILTER, decodeAudio, mergeTurns, renumberSpeakers, splitRange, SAMPLE_RATE };

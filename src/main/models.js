@@ -39,6 +39,7 @@ function modelPaths(modelsDir, size) {
     segmentation: path.join(modelsDir, 'segmentation', 'model.onnx'),
     embedding: path.join(modelsDir, 'speaker-embedding.onnx'),
     vad: path.join(modelsDir, 'silero_vad.onnx'),
+    tenVad: path.join(modelsDir, 'ten-vad.onnx'),
   };
   if (size === 'parakeet') {
     const d = path.join(modelsDir, 'parakeet-v2');
@@ -154,6 +155,7 @@ async function ensureModels(modelsDir, size, onProgress = () => {}) {
   }
   await ensureWhisper(modelsDir, size, onProgress);
   await ensureVad(modelsDir, onProgress);
+  await ensureTenVad(modelsDir, onProgress);
   if (!modelsReady(modelsDir, size)) throw new Error('Model download finished but some files are missing.');
   return p;
 }
@@ -190,6 +192,21 @@ async function ensureVad(modelsDir, onProgress = () => {}) {
   return dest;
 }
 
+// TEN VAD: a second voice detector (about 330 KB) that is better at telling speech from room noise.
+// Used to skip empty stretches before transcribing. Optional: if it can't be downloaded, Silero is used.
+const TEN_VAD_URL = `${BASE}/asr-models/ten-vad.onnx`;
+async function ensureTenVad(modelsDir, onProgress = () => {}) {
+  const dest = path.join(modelsDir, 'ten-vad.onnx');
+  if (!fs.existsSync(dest)) {
+    try {
+      await downloadFile(TEN_VAD_URL, dest, (d, t) => onProgress({ step: 'Downloading voice detection model', percent: t ? Math.round((d / t) * 100) : null }));
+    } catch {
+      // Not essential: transcription still works with the Silero detector.
+    }
+  }
+  return dest;
+}
+
 // The free summary model: Qwen2.5 1.5B Instruct (Apache 2.0 licence), about 1.1 GB, downloaded once.
 // It runs fully on this computer. Two download sources, like the speech models.
 const SUMMARY_MODEL = {
@@ -219,6 +236,6 @@ async function ensureSummaryModel(modelsDir, onProgress = () => {}) {
 }
 
 module.exports = {
-  WHISPER_MODELS, modelPaths, modelsReady, ensureModels, ensureWhisper, ensureVad,
+  WHISPER_MODELS, modelPaths, modelsReady, ensureModels, ensureWhisper, ensureVad, ensureTenVad,
   SUMMARY_MODEL, summaryModelPath, summaryModelReady, ensureSummaryModel,
 };
